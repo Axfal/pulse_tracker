@@ -1,38 +1,59 @@
-[tool.poetry]
-name = "activitywatch"
-version = "0.14.0"
-description = "The free and open-source automated time tracker. Cross-platform, extensible, privacy-focused."
-authors = ["Erik Bjäreholt <erik@bjareho.lt>", "Johan Bjäreholt <johan@bjareho.lt>"]
-license = "MPL-2.0"
-package-mode = false
-
-[tool.poetry.dependencies]
-python = "^3.9"
-# Installing them from here won't work
-#aw-core = {path = "aw-core"}
-#aw-client = {path = "aw-client"}
-#aw-watcher-afk = {path = "aw-watcher-afk"}
-#aw-watcher-window = {path = "aw-watcher-window"}
-#aw-server = {path = "aw-server"}
-#aw-qt = {path = "aw-qt"}
-
-[tool.poetry.group.dev.dependencies]
-mypy = "*"
-pytest = "*"
-pytest-cov = "*"
-pytest-benchmark = "*"
-psutil = "*"
-pywin32-ctypes = {version = "*", platform = "win32"}
-pefile = {version = "*", platform = "win32"}
-
-pyinstaller = {version = "*", python = "^3.9,<3.14"}
-# releases are very infrequent, so good idea to use the master branch
-# we need this unreleased commit: https://github.com/pyinstaller/pyinstaller-hooks-contrib/commit/0f40dc6e74086e5472aee75070b9077b4c17ab18
-pyinstaller-hooks-contrib = {git = "https://github.com/pyinstaller/pyinstaller-hooks-contrib.git", branch="master"}
-
-# PyInstaller still imports pkg_resources, which setuptools removed in 81+.
-setuptools = ">=78.1.1,<81"
-
 [build-system]
-requires = ["poetry-core"]
-build-backend = "poetry.core.masonry.api"
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pulse-tracker"
+version = "1.0.0"
+description = "Pulse Tracker — Secure, local-first cross-platform desktop productivity & activity tracker"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MPL-2.0"}
+authors = [
+    {name = "Pulse Tracker Team"},
+]
+dependencies = [
+    "PySide6>=6.7.0",
+    "bcrypt>=4.1.0",
+    "cryptography>=42.0.0",
+    "psutil>=5.9.0",
+    "mss>=9.0.0",
+    "Pillow>=10.0.0",
+    "openpyxl>=3.1.0",
+    "pydantic>=2.6.0",
+    "platformdirs>=4.2.0",
+    "python-xlib>=0.33; sys_platform == 'linux'",
+    "pywin32>=306; sys_platform == 'win32'",
+    "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=10.0; sys_platform == 'darwin'",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pyinstaller>=6.5.0",
+    "ruff>=0.5.0",
+    "mypy>=1.10.0",
+]
+
+[project.scripts]
+pulse-tracker-cli = "pulse_tracker.__main__:main"
+
+[project.gui-scripts]
+pulse-tracker = "pulse_tracker.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+pulse_tracker = ["assets/fonts/*.ttf", "assets/icons/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-q"
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+ignore_missing_imports = true

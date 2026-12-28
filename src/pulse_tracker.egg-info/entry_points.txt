@@ -1,0 +1,5 @@
+[console_scripts]
+pulse-tracker-cli = pulse_tracker.__main__:main
+
+[gui_scripts]
+pulse-tracker = pulse_tracker.__main__:main
