@@ -73,8 +73,8 @@ def request_os_screenshot_permission() -> bool:
     allowed, _msg = check_os_screenshot_permission()
     return allowed
 
-MAX_WIDTH = 1600
-JPEG_QUALITY = 80
+MAX_WIDTH = 1920
+JPEG_QUALITY = 82
 
 
 def _encode_image_bytes(img: Image.Image) -> tuple[bytes, int, int]:
@@ -104,12 +104,12 @@ def _is_blank_image(img: Image.Image) -> bool:
 
 def capture_screen_image() -> Image.Image | None:
     """Capture the primary screen across Windows, macOS, X11, and Wayland."""
-    # 1. Try mss first (fast & works on Windows, macOS, Linux X11)
+    # 1. Try mss first (fast & works on Windows, macOS, Linux X11; monitors[0] = complete screen)
     try:
         import mss
 
         with mss.mss() as sct:
-            monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+            monitor = sct.monitors[0]
             raw = sct.grab(monitor)
             img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
             if not _is_blank_image(img):

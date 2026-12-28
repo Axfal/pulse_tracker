@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from pulse_tracker.config import PALETTE
-from pulse_tracker.core.analytics import build_day_note, format_duration, format_ticket_text
+from pulse_tracker.core.analytics import format_duration, format_ticket_text
 from pulse_tracker.core.models import DailyWorkTicket
 from pulse_tracker.tracking.screenshot import (
     check_os_screenshot_permission,
@@ -335,6 +335,13 @@ class DailyWorkTicketDialog(QDialog):
         root.setContentsMargins(20, 18, 20, 18)
         root.setSpacing(12)
 
+        # Capture container (excludes action buttons so PNG/JPEG exports are clean)
+        self.ticket_capture_area = QWidget()
+        self.ticket_capture_area.setStyleSheet(f"background-color: {PALETTE['bg_surface']};")
+        cap_lay = QVBoxLayout(self.ticket_capture_area)
+        cap_lay.setContentsMargins(4, 4, 4, 4)
+        cap_lay.setSpacing(12)
+
         # Compact Branded Ticket Header
         banner = QFrame()
         banner.setObjectName("TicketBanner")
@@ -369,7 +376,7 @@ class DailyWorkTicketDialog(QDialog):
             "padding: 4px 10px; font-weight: 800; font-size: 10.5px;"
         )
         bh.addWidget(pill)
-        root.addWidget(banner)
+        cap_lay.addWidget(banner)
 
         # Compact 3x3 Summary Grid
         summary_card = QFrame()
@@ -407,7 +414,7 @@ class DailyWorkTicketDialog(QDialog):
             cl.addWidget(l1)
             cl.addWidget(l2)
             grid.addWidget(cell, idx // 3, idx % 3)
-        root.addWidget(summary_card)
+        cap_lay.addWidget(summary_card)
 
         # Summarized Top Apps & Web Apps Card
         apps_card = QFrame()
@@ -446,28 +453,8 @@ class DailyWorkTicketDialog(QDialog):
             web_lbl.setWordWrap(True)
             web_lbl.setStyleSheet(f"color: {PALETTE['text_secondary']}; font-size: 11.5px; margin-top: 4px;")
             ac.addWidget(web_lbl)
-        root.addWidget(apps_card)
-
-        # Short Complete Day Note for Manager
-        note_card = QFrame()
-        note_card.setObjectName("TicketNoteCard")
-        note_card.setStyleSheet(
-            f"#TicketNoteCard {{ background-color: {PALETTE['mint_soft']}; "
-            "border: 1px solid #BCEAD5; border-radius: 10px; }"
-        )
-        nl = QVBoxLayout(note_card)
-        nl.setContentsMargins(14, 10, 14, 10)
-        nl.setSpacing(4)
-        n_hdr = QLabel("Checkout Summary Note (Ready for Manager)")
-        n_hdr.setStyleSheet(f"color: {PALETTE['teal_dark']}; font-weight: 700; font-size: 12px;")
-        nl.addWidget(n_hdr)
-
-        note_body = QLabel(build_day_note(self.ticket))
-        note_body.setWordWrap(True)
-        note_body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        note_body.setStyleSheet(f"color: {PALETTE['text_primary']}; font-size: 12px; line-height: 1.35;")
-        nl.addWidget(note_body)
-        root.addWidget(note_card)
+        cap_lay.addWidget(apps_card)
+        root.addWidget(self.ticket_capture_area)
 
         # Manager Actions
         actions = QHBoxLayout()
@@ -477,6 +464,16 @@ class DailyWorkTicketDialog(QDialog):
         self.btn_copy.setObjectName("PrimaryBtn")
         self.btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy.clicked.connect(self._copy_ticket)
+
+        btn_png = QPushButton("PNG")
+        btn_png.setIcon(get_vector_icon("download", PALETTE["teal_dark"], 15))
+        btn_png.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_png.clicked.connect(lambda: self._save_image("png"))
+
+        btn_jpg = QPushButton("JPEG")
+        btn_jpg.setIcon(get_vector_icon("download", PALETTE["teal_dark"], 15))
+        btn_jpg.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn_jpg.clicked.connect(lambda: self._save_image("jpg"))
 
         btn_pdf = QPushButton("PDF")
         btn_pdf.setIcon(get_vector_icon("download", PALETTE["teal_dark"], 15))
@@ -491,6 +488,8 @@ class DailyWorkTicketDialog(QDialog):
         btn_close.clicked.connect(self._close_modal)
 
         actions.addWidget(self.btn_copy)
+        actions.addWidget(btn_png)
+        actions.addWidget(btn_jpg)
         actions.addWidget(btn_pdf)
         actions.addWidget(btn_txt)
         actions.addStretch(1)
@@ -516,6 +515,33 @@ class DailyWorkTicketDialog(QDialog):
             return
         Path(chosen).write_text(format_ticket_text(self.ticket), encoding="utf-8")
         QMessageBox.information(self, "Ticket Saved", f"Saved work ticket to:\n{chosen}")
+
+    def render_ticket_image(self, output_path: Path, fmt: str = "png") -> Path:
+        """Render the ticket card to a crisp PNG or JPEG image file."""
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        self.ticket_capture_area.adjustSize()
+        pixmap = self.ticket_capture_area.grab()
+        qt_fmt = "JPEG" if fmt.lower() in ("jpg", "jpeg") else "PNG"
+        quality = 95 if qt_fmt == "JPEG" else -1
+        pixmap.save(str(output_path), qt_fmt, quality)
+        return output_path
+
+    def _save_image(self, fmt: str) -> None:
+        ext = "jpg" if fmt.lower() in ("jpg", "jpeg") else "png"
+        label = "JPEG" if ext == "jpg" else "PNG"
+        filter_str = "JPEG Image (*.jpg *.jpeg)" if ext == "jpg" else "PNG Image (*.png)"
+        default = Path.home() / f"{self.ticket.ticket_id}.{ext}"
+        chosen, _ = QFileDialog.getSaveFileName(
+            self, f"Download Work Ticket ({label})", str(default), filter_str
+        )
+        if not chosen:
+            return
+        out = Path(chosen)
+        if out.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+            out = out.with_suffix(f".{ext}")
+        self.render_ticket_image(out, ext)
+        QMessageBox.information(self, f"{label} Saved", f"Downloaded Daily Work Ticket {label}:\n{out}")
 
     def _save_pdf(self) -> None:
         default = Path.home() / f"{self.ticket.ticket_id}.pdf"
@@ -550,10 +576,7 @@ class DailyWorkTicketDialog(QDialog):
             {html.escape(self.ticket.user_role)} | {html.escape(self.ticket.date_label)}
           </p>
         </div>
-        <p style="background:#E7F8F2; padding:10px; border-radius:6px; border:1px solid #BCEAD5;">
-          <b>Day Note:</b> {html.escape(build_day_note(self.ticket))}
-        </p>
-        <table width="100%" border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;">
+        <table width="100%" border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse; margin-top:10px;">
           <tr>
             <td><b>First Check-In:</b> {self.ticket.first_checkin_at.strftime('%I:%M:%S %p')}</td>
             <td><b>Last Check-Out:</b> {self.ticket.last_checkout_at.strftime('%I:%M:%S %p')}</td>

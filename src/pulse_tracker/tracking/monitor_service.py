@@ -192,8 +192,8 @@ class ActivityMonitorService(QObject):
         if not cfg.get("screenshots_enabled", True) or not perm_granted:
             self._next_screenshot_at = None
             return
-        min_min = max(1, int(cfg.get("screenshot_min_minutes", 3)))
-        max_min = max(min_min, int(cfg.get("screenshot_max_minutes", 8)))
+        min_min = max(1, int(cfg.get("screenshot_min_minutes", 1)))
+        max_min = max(min_min, int(cfg.get("screenshot_max_minutes", 10)))
         delay_sec = random.randint(min_min * 60, max_min * 60)
         now = utc_now()
         self._next_screenshot_at = datetime.fromtimestamp(

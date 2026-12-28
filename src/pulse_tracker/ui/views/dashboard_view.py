@@ -378,8 +378,7 @@ class DashboardView(QWidget):
         )
         next_shot = self.monitor.next_screenshot_at
         if next_shot:
-            rem_min = max(0, int((next_shot - utc_now()).total_seconds() // 60))
-            shot_note = f"Next screenshot ~{rem_min + 1}m"
+            shot_note = "Random screenshots active (1–10m)"
         else:
             shot_note = "Screenshots paused"
         idle_note = (

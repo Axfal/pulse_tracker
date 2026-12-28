@@ -87,7 +87,7 @@ def test_multiple_checkins_same_day_consolidate_first_checkin_last_checkout_and_
 
     txt = format_ticket_text(ticket)
     assert "PULSE TRACKER — DAILY WORK TICKET" in txt
-    assert "Day Note:" in txt
+    assert "Day Note:" not in txt
     assert "LinkedIn [Google Chrome]" in txt
     assert "Visual Studio Code" in txt
 

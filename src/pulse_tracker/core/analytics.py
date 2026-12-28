@@ -453,6 +453,5 @@ def format_ticket_text(ticket: DailyWorkTicket) -> str:
         f"Focus: {ticket.focus_score:.1f}%  |  Shots: {ticket.screenshot_count}",
         f"Top Apps: {top_apps_str}",
         f"Web Apps: {web_apps_str}",
-        f"Day Note: {build_day_note(ticket)}",
     ]
     return "\n".join(lines)

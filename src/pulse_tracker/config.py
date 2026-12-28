@@ -137,8 +137,8 @@ DEFAULT_SETTINGS = {
     "idle_threshold_seconds": 120,
     "screenshots_enabled": True,
     "screenshot_permission_status": "not_asked",  # "not_asked" | "granted" | "denied"
-    "screenshot_min_minutes": 3,
-    "screenshot_max_minutes": 8,
+    "screenshot_min_minutes": 1,
+    "screenshot_max_minutes": 10,
     "encrypt_screenshots": True,
     "auto_lock_minutes": 15,
     "minimize_to_tray": True,

@@ -7,10 +7,12 @@ from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
+from pulse_tracker.core.analytics import generate_daily_work_ticket
 from pulse_tracker.core.exporter import export_pdf
 from pulse_tracker.core.models import SessionStatus, Timeframe
 from pulse_tracker.ui.main_window import MainWindow
 from pulse_tracker.ui.theme import build_stylesheet, load_google_fonts
+from pulse_tracker.ui.views.dialogs import DailyWorkTicketDialog
 
 
 def test_full_ui_workflow_offscreen(tmp_path: Path) -> None:
@@ -75,6 +77,14 @@ def test_full_ui_workflow_offscreen(tmp_path: Path) -> None:
             win.dashboard_view.btn_checkout.click()
             assert win.monitor.current_session is None
             assert mock_ticket.called
+
+        # Test PNG and JPEG ticket image export
+        ticket = generate_daily_work_ticket(win.db, win._auth.user)
+        t_dlg = DailyWorkTicketDialog(ticket)
+        png_path = t_dlg.render_ticket_image(tmp_path / "ticket.png", "png")
+        jpg_path = t_dlg.render_ticket_image(tmp_path / "ticket.jpg", "jpg")
+        assert png_path.exists() and png_path.read_bytes().startswith(b"\x89PNG")
+        assert jpg_path.exists() and jpg_path.read_bytes().startswith(b"\xff\xd8\xff")
 
     # Test Screenshot Permission state persistence
     with patch.object(QMessageBox, "information"):
