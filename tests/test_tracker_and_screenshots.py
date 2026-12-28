@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import stat
 
 from PIL import Image
 
@@ -72,5 +73,5 @@ def test_encrypted_screenshot_vault_roundtrip(vault: ScreenshotVault) -> None:
     decrypted = vault.load_image_bytes(rec, key)
     assert decrypted is not None and decrypted.startswith(b"\xff\xd8\xff")
 
-    vault.delete_file(str(path))
-    assert not path.exists()
+    # Audit screenshots are protected read-only (non-deletable)
+    assert not bool(path.stat().st_mode & stat.S_IWRITE)
