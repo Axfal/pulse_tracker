@@ -1,17 +1,24 @@
-import { neon } from "@neondatabase/serverless";
+import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
 import { hashPassword } from "./crypto";
 
-const DEFAULT_NEON_URL =
-  "postgresql://neondb_owner:npg_KrpG17HRJWnc@ep-cool-breeze-bmjq9re5-pooler.c-18.us-east-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
-
 export const DATABASE_URL =
-  process.env.DATABASE_URL ?? process.env.POSTGRES_URL ?? DEFAULT_NEON_URL;
+  process.env.DATABASE_URL ?? process.env.POSTGRES_URL ?? "";
 
-export const sql = neon(DATABASE_URL);
+function getSqlClient(): NeonQueryFunction<false, false> {
+  if (!DATABASE_URL) {
+    throw new Error(
+      "DATABASE_URL environment variable is not configured. Set DATABASE_URL in Vercel."
+    );
+  }
+  return neon(DATABASE_URL);
+}
+
+export const sql: NeonQueryFunction<false, false> = ((
+  ...args: Parameters<NeonQueryFunction<false, false>>
+) => getSqlClient()(...args)) as NeonQueryFunction<false, false>;
 
 export const DEFAULT_DESKTOP_DOWNLOAD_URL =
-  process.env.NEXT_PUBLIC_DESKTOP_DOWNLOAD_URL ??
-  "https://github.com/Axfal/pulse_tracker/releases/latest/download/PulseTracker-Setup-1.0.0.exe";
+  process.env.NEXT_PUBLIC_DESKTOP_DOWNLOAD_URL ?? "";
 
 let schemaPromise: Promise<void> | null = null;
 

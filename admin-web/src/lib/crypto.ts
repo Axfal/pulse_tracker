@@ -2,16 +2,21 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import { SignJWT, jwtVerify } from "jose";
 
-const VAULT_SECRET =
-  process.env.PASSWORD_VAULT_SECRET ??
-  "PulseTracker-Neon-Password-Vault-Key-2026-Secure!";
+function deriveKeyMaterial(purpose: string): Buffer {
+  const explicit =
+    purpose === "vault" ? process.env.PASSWORD_VAULT_SECRET : process.env.JWT_SECRET;
+  const seed =
+    explicit ??
+    `${purpose}:${process.env.DATABASE_URL ?? process.env.POSTGRES_URL ?? ""}:${process.env.ADMIN_DEFAULT_PASSWORD ?? ""}`;
+  return crypto.createHash("sha256").update(seed).digest();
+}
 
-const JWT_SECRET_KEY = new TextEncoder().encode(
-  process.env.JWT_SECRET ?? "PulseTracker-JWT-Signing-Secret-2026-Vercel!"
-);
+function getJwtSecretKey(): Uint8Array {
+  return new Uint8Array(deriveKeyMaterial("jwt"));
+}
 
 function getAesKey(): Buffer {
-  return crypto.createHash("sha256").update(VAULT_SECRET).digest();
+  return deriveKeyMaterial("vault");
 }
 
 export function encryptUserPassword(plain: string): string {
@@ -64,7 +69,7 @@ export async function signDesktopToken(claims: TokenClaims): Promise<string> {
     .setSubject(claims.sub)
     .setIssuedAt()
     .setExpirationTime("3650d")
-    .sign(JWT_SECRET_KEY);
+    .sign(getJwtSecretKey());
 }
 
 export async function signAdminToken(claims: TokenClaims): Promise<string> {
@@ -77,12 +82,12 @@ export async function signAdminToken(claims: TokenClaims): Promise<string> {
     .setSubject(claims.sub)
     .setIssuedAt()
     .setExpirationTime("7d")
-    .sign(JWT_SECRET_KEY);
+    .sign(getJwtSecretKey());
 }
 
 export async function verifyToken(token: string): Promise<TokenClaims | null> {
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET_KEY);
+    const { payload } = await jwtVerify(token, getJwtSecretKey());
     return {
       sub: String(payload.sub ?? ""),
       username: String(payload.username ?? ""),
