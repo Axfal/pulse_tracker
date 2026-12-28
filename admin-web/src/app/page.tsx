@@ -13,6 +13,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
+  Menu,
   Plus,
   RefreshCw,
   Settings,
@@ -21,6 +22,7 @@ import {
   UserPlus,
   Users,
   Wifi,
+  X,
 } from "lucide-react";
 
 type Timeframe = "daily" | "weekly" | "monthly" | "yearly";
@@ -157,6 +159,7 @@ export default function AdminPortalPage() {
   const [loginBusy, setLoginBusy] = useState(false);
 
   const [tab, setTab] = useState<NavTab>("overview");
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [timeframe, setTimeframe] = useState<Timeframe>("daily");
   const [selectedUserId, setSelectedUserId] = useState<string>("all");
   const [streamOnline, setStreamOnline] = useState(false);
@@ -476,11 +479,17 @@ export default function AdminPortalPage() {
     );
   }
 
-  return (
-    <div className="min-h-screen flex bg-[#F0F2F5] text-[#111B21]">
-      {/* Sidebar */}
-      <aside className="w-64 bg-white border-r border-[#E2E8EE] flex flex-col p-4 shrink-0">
-        <div className="flex items-center gap-3 px-2 py-2">
+  const navItems = [
+    { id: "overview" as const, label: "Live Overview", icon: LayoutDashboard },
+    { id: "users" as const, label: "Users & Passwords", icon: Users },
+    { id: "screenshots" as const, label: "Screenshots Vault", icon: Camera },
+    { id: "policy" as const, label: "Tracking & Policy", icon: Settings },
+  ];
+
+  const renderSidebarContent = (onNavigate?: () => void) => (
+    <>
+      <div className="flex items-center justify-between px-2 py-2">
+        <div className="flex items-center gap-3">
           <PulseLogo size={38} />
           <div>
             <div className="font-extrabold text-[15px] text-[#008069] leading-tight">
@@ -489,80 +498,129 @@ export default function AdminPortalPage() {
             <div className="text-[11px] font-semibold text-[#667781]">Admin Panel • NeonDB</div>
           </div>
         </div>
+        {onNavigate && (
+          <button
+            onClick={onNavigate}
+            className="lg:hidden p-1.5 rounded-lg text-[#54656F] hover:bg-[#F7F8FA] cursor-pointer"
+            aria-label="Close navigation"
+          >
+            <X size={20} />
+          </button>
+        )}
+      </div>
 
-        <nav className="mt-6 space-y-1 flex-1">
-          {[
-            { id: "overview" as const, label: "Live Overview", icon: LayoutDashboard },
-            { id: "users" as const, label: "Users & Passwords", icon: Users },
-            { id: "screenshots" as const, label: "Screenshots Vault", icon: Camera },
-            { id: "policy" as const, label: "Tracking & Policy", icon: Settings },
-          ].map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                onClick={() => setTab(item.id)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
-                  active
-                    ? "bg-[#E7F8F2] text-[#008069] font-bold"
-                    : "text-[#54656F] hover:bg-[#F7F8FA] hover:text-[#111B21]"
-                }`}
-              >
-                <Icon size={18} />
-                {item.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Shareable Desktop .exe Download Card */}
-        <div className="p-3.5 rounded-xl bg-[#E7F8F2] border border-[#BCEAD5] mb-3">
-          <div className="text-xs font-bold text-[#008069] flex items-center gap-1.5">
-            <Download size={14} /> Desktop App (.exe)
-          </div>
-          <p className="text-[11px] text-[#54656F] mt-1">
-            Send the Windows installer to team members.
-          </p>
-          <div className="mt-2.5 flex gap-1.5">
-            <a
-              href={downloadUrl || "#"}
-              target="_blank"
-              rel="noreferrer"
-              className="flex-1 text-center py-1.5 px-2 rounded-lg bg-[#00A884] hover:bg-[#008F72] text-white text-xs font-bold"
-            >
-              Download .exe
-            </a>
+      <nav className="mt-6 space-y-1 flex-1">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
             <button
-              onClick={copyDownloadLink}
-              className="px-2.5 py-1.5 rounded-lg bg-white border border-[#CBD5E1] text-xs font-semibold hover:border-[#00A884] cursor-pointer"
-              title="Copy installer link"
+              key={item.id}
+              onClick={() => {
+                setTab(item.id);
+                onNavigate?.();
+              }}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition cursor-pointer ${
+                active
+                  ? "bg-[#E7F8F2] text-[#008069] font-bold"
+                  : "text-[#54656F] hover:bg-[#F7F8FA] hover:text-[#111B21]"
+              }`}
             >
-              {copiedId === "download-link" ? <Check size={14} className="text-[#008069]" /> : <Copy size={14} />}
+              <Icon size={18} />
+              {item.label}
             </button>
+          );
+        })}
+      </nav>
+
+      {/* Shareable Desktop .exe Download Card */}
+      <div className="p-3.5 rounded-xl bg-[#E7F8F2] border border-[#BCEAD5] mb-3">
+        <div className="text-xs font-bold text-[#008069] flex items-center gap-1.5">
+          <Download size={14} /> Desktop App (.exe)
+        </div>
+        <p className="text-[11px] text-[#54656F] mt-1">
+          Send the Windows installer to team members.
+        </p>
+        <div className="mt-2.5 flex gap-1.5">
+          <a
+            href={downloadUrl || "#"}
+            target="_blank"
+            rel="noreferrer"
+            className="flex-1 text-center py-1.5 px-2 rounded-lg bg-[#00A884] hover:bg-[#008F72] text-white text-xs font-bold"
+          >
+            Download .exe
+          </a>
+          <button
+            onClick={copyDownloadLink}
+            className="px-2.5 py-1.5 rounded-lg bg-white border border-[#CBD5E1] text-xs font-semibold hover:border-[#00A884] cursor-pointer"
+            title="Copy installer link"
+          >
+            {copiedId === "download-link" ? <Check size={14} className="text-[#008069]" /> : <Copy size={14} />}
+          </button>
+        </div>
+      </div>
+
+      <button
+        onClick={handleAdminLogout}
+        className="w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-[#CBD5E1] bg-white hover:bg-red-50 hover:text-red-600 text-xs font-bold cursor-pointer"
+      >
+        <LogOut size={14} /> Sign Out Admin
+      </button>
+    </>
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col lg:flex-row bg-[#F0F2F5] text-[#111B21]">
+      {/* Mobile & Tablet Top Navbar */}
+      <div className="lg:hidden sticky top-0 z-30 bg-white border-b border-[#E2E8EE] px-4 py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <PulseLogo size={32} />
+          <div className="min-w-0">
+            <div className="font-extrabold text-sm text-[#008069] truncate">Pulse Tracker</div>
+            <div className="text-[11px] font-semibold text-[#667781] truncate">Admin Panel</div>
           </div>
         </div>
-
         <button
-          onClick={handleAdminLogout}
-          className="w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-[#CBD5E1] bg-white hover:bg-red-50 hover:text-red-600 text-xs font-bold cursor-pointer"
+          onClick={() => setMobileMenuOpen(true)}
+          className="p-2 rounded-lg border border-[#E2E8EE] bg-[#F7F8FA] text-[#111B21] cursor-pointer"
+          aria-label="Open navigation"
         >
-          <LogOut size={14} /> Sign Out Admin
+          <Menu size={20} />
         </button>
+      </div>
+
+      {/* Mobile & Tablet Slide-Over Drawer */}
+      {mobileMenuOpen && (
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="lg:hidden fixed inset-0 z-40 bg-black/40 flex"
+        >
+          <aside
+            onClick={(e) => e.stopPropagation()}
+            className="w-72 max-w-[85vw] h-full bg-white border-r border-[#E2E8EE] flex flex-col p-4 overflow-y-auto"
+          >
+            {renderSidebarContent(() => setMobileMenuOpen(false))}
+          </aside>
+        </div>
+      )}
+
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex w-64 bg-white border-r border-[#E2E8EE] flex-col p-4 shrink-0 sticky top-0 h-screen overflow-y-auto">
+        {renderSidebarContent()}
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-6 overflow-y-auto">
+      <main className="flex-1 min-w-0 p-4 sm:p-6 overflow-y-auto">
         {/* Top Realtime Bar */}
-        <header className="flex flex-wrap items-center justify-between gap-4 mb-6">
-          <div>
-            <h1 className="text-xl font-extrabold text-[#111B21]">
+        <header className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-extrabold text-[#111B21] truncate">
               {tab === "overview" && "Real-Time Team Activity Dashboard"}
               {tab === "users" && "User Directory & Password Vault"}
               {tab === "screenshots" && "Synced Screenshots Audit Vault"}
               {tab === "policy" && "Global Tracking & Screenshot Control"}
             </h1>
-            <div className="flex items-center gap-2 mt-1 text-xs font-semibold text-[#54656F]">
+            <div className="flex flex-wrap items-center gap-2 mt-1 text-xs font-semibold text-[#54656F]">
               <span
                 className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full ${
                   streamOnline ? "bg-[#D9FDD3] text-[#008069]" : "bg-amber-100 text-amber-700"
@@ -576,11 +634,11 @@ export default function AdminPortalPage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
             <select
               value={selectedUserId}
               onChange={(e) => setSelectedUserId(e.target.value)}
-              className="px-3 py-2 rounded-lg bg-white border border-[#CBD5E1] text-xs font-semibold"
+              className="flex-1 sm:flex-none min-w-[160px] h-9 px-3 rounded-lg bg-white border border-[#CBD5E1] text-xs font-semibold"
             >
               <option value="all">All Team Members</option>
               {users.map((u) => (
@@ -590,12 +648,12 @@ export default function AdminPortalPage() {
               ))}
             </select>
 
-            <div className="flex bg-white border border-[#E2E8EE] rounded-lg p-0.5">
+            <div className="flex bg-white border border-[#E2E8EE] rounded-lg p-0.5 overflow-x-auto">
               {(["daily", "weekly", "monthly", "yearly"] as const).map((tf) => (
                 <button
                   key={tf}
                   onClick={() => setTimeframe(tf)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-bold capitalize cursor-pointer ${
+                  className={`px-2.5 sm:px-3 py-1.5 rounded-md text-xs font-bold capitalize cursor-pointer whitespace-nowrap ${
                     timeframe === tf
                       ? "bg-[#008069] text-white"
                       : "text-[#54656F] hover:text-[#008069]"
@@ -608,7 +666,7 @@ export default function AdminPortalPage() {
 
             <button
               onClick={loadAll}
-              className="p-2 rounded-lg bg-white border border-[#CBD5E1] hover:border-[#00A884] cursor-pointer"
+              className="h-9 w-9 flex items-center justify-center rounded-lg bg-white border border-[#CBD5E1] hover:border-[#00A884] cursor-pointer shrink-0"
               title="Refresh now"
             >
               <RefreshCw size={16} className="text-[#008069]" />
@@ -757,48 +815,60 @@ export default function AdminPortalPage() {
                   {createErr}
                 </div>
               )}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
-                <input
-                  value={newFullName}
-                  onChange={(e) => setNewFullName(e.target.value)}
-                  placeholder="Full Name (e.g. Sara Khan)"
-                  className="px-3 py-2 rounded-lg border border-[#CBD5E1] text-sm"
-                  required
-                />
-                <input
-                  value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value)}
-                  placeholder="Username (e.g. sara_k)"
-                  className="px-3 py-2 rounded-lg border border-[#CBD5E1] text-sm"
-                  required
-                />
-                <input
-                  value={newRole}
-                  onChange={(e) => setNewRole(e.target.value)}
-                  placeholder="Role / Team"
-                  className="px-3 py-2 rounded-lg border border-[#CBD5E1] text-sm"
-                />
-                <div className="flex gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+                <div className="min-w-0">
+                  <label className="block text-[11px] font-bold text-[#54656F] mb-1">Full Name</label>
                   <input
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Password (min 6 chars)"
-                    className="flex-1 px-3 py-2 rounded-lg border border-[#CBD5E1] text-sm"
+                    value={newFullName}
+                    onChange={(e) => setNewFullName(e.target.value)}
+                    placeholder="e.g. Sara Khan"
+                    className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] text-sm focus:outline-none focus:border-[#00A884]"
                     required
                   />
-                  <button
-                    type="button"
-                    onClick={generatePassword}
-                    className="px-2.5 py-2 rounded-lg border border-[#CBD5E1] text-xs font-bold hover:border-[#00A884] cursor-pointer"
-                  >
-                    Gen
-                  </button>
+                </div>
+                <div className="min-w-0">
+                  <label className="block text-[11px] font-bold text-[#54656F] mb-1">Username</label>
+                  <input
+                    value={newUsername}
+                    onChange={(e) => setNewUsername(e.target.value)}
+                    placeholder="e.g. sara_k"
+                    className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] text-sm focus:outline-none focus:border-[#00A884]"
+                    required
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="block text-[11px] font-bold text-[#54656F] mb-1">Role / Team</label>
+                  <input
+                    value={newRole}
+                    onChange={(e) => setNewRole(e.target.value)}
+                    placeholder="e.g. Member"
+                    className="w-full h-10 px-3 rounded-lg border border-[#CBD5E1] text-sm focus:outline-none focus:border-[#00A884]"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <label className="block text-[11px] font-bold text-[#54656F] mb-1">Password</label>
+                  <div className="flex items-stretch gap-2 min-w-0">
+                    <input
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Min 6 chars"
+                      className="flex-1 min-w-0 h-10 px-3 rounded-lg border border-[#CBD5E1] text-sm focus:outline-none focus:border-[#00A884]"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={generatePassword}
+                      className="h-10 px-3.5 rounded-lg bg-[#F7F8FA] border border-[#CBD5E1] text-xs font-bold text-[#008069] hover:border-[#00A884] hover:bg-[#E7F8F2] cursor-pointer shrink-0 transition"
+                    >
+                      Gen
+                    </button>
+                  </div>
                 </div>
               </div>
-              <div className="mt-3 flex items-center gap-3">
+              <div className="mt-4 flex flex-wrap items-center gap-3">
                 <button
                   type="submit"
-                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#00A884] hover:bg-[#008F72] text-white text-xs font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-[#00A884] hover:bg-[#008F72] text-white text-xs font-bold cursor-pointer"
                 >
                   <Plus size={15} /> Create User
                 </button>
@@ -806,7 +876,7 @@ export default function AdminPortalPage() {
                   <button
                     type="button"
                     onClick={() => copyCredentials(createdCreds)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E7F8F2] text-[#008069] border border-[#BCEAD5] text-xs font-bold cursor-pointer"
+                    className="inline-flex items-center gap-1.5 h-10 px-4 rounded-lg bg-[#E7F8F2] text-[#008069] border border-[#BCEAD5] text-xs font-bold cursor-pointer"
                   >
                     <Copy size={14} />
                     {copiedId === createdCreds.id ? "Copied Credentials!" : `Copy Credentials for @${createdCreds.username}`}
