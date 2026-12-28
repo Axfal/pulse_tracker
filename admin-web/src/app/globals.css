@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+:root {
+  --pt-teal-dark: #008069;
+  --pt-teal-primary: #00a884;
+  --pt-whatsapp-green: #25d366;
+  --pt-mint-soft: #e7f8f2;
+  --pt-canvas: #f0f2f5;
+}
+
+body {
+  background-color: #f0f2f5;
+  color: #111b21;
+  font-family: var(--font-jakarta), "Segoe UI", Arial, sans-serif;
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono), monospace;
+  font-variant-numeric: tabular-nums;
+}

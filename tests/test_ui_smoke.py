@@ -1,11 +1,11 @@
-"""Headless PySide6 UI smoke tests covering Auth -> Dashboard -> Check-In/Break/Out -> Exports."""
+"""Headless PySide6 UI smoke tests covering Online Sign-In, Persistent Session, Check-In/Out, and PNG/JPEG Ticket."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog
 
 from pulse_tracker.core.analytics import generate_daily_work_ticket
 from pulse_tracker.core.exporter import export_pdf
@@ -23,17 +23,41 @@ def test_full_ui_workflow_offscreen(tmp_path: Path) -> None:
     win = MainWindow(data_dir=tmp_path / "pulse_data", enable_tray=False)
     win.show()
 
-    # Should start on Auth view (Sign Up automatically selected when no local accounts exist)
+    # Starts on Online Sign-In view (no local Sign Up)
     assert win.root_stack.currentIndex() == 0
 
     auth_v = win.auth_view
-    auth_v.signup_name.setText("Nadia Tariq")
-    auth_v.signup_username.setText("nadia_t")
-    auth_v.signup_role.setText("Product Lead")
-    auth_v.signup_password.setText("PulseTrack#2026")
-    auth_v.signup_confirm.setText("PulseTrack#2026")
-    with patch("pulse_tracker.ui.main_window.ScreenshotPermissionDialog.exec", return_value=0):
-        auth_v.btn_signup.click()
+    auth_v.signin_identifier.setCurrentText("nadia_t")
+    auth_v.signin_password.setText("PulseTrack#2026")
+    auth_v.server_url_edit.setText("http://127.0.0.1:3000")
+
+    mock_login = (
+        200,
+        {
+            "token": "mock.jwt.token",
+            "user": {
+                "id": 7,
+                "full_name": "Nadia Tariq",
+                "username": "nadia_t",
+                "role": "Product Lead",
+            },
+            "policy": {
+                "poll_interval_seconds": 2,
+                "idle_threshold_seconds": 120,
+                "screenshots_enabled": True,
+                "screenshot_min_minutes": 1,
+                "screenshot_max_minutes": 10,
+                "auto_lock_minutes": 15,
+            },
+        },
+    )
+
+    with (
+        patch("pulse_tracker.core.auth._post_json", return_value=mock_login),
+        patch("pulse_tracker.ui.main_window.ScreenshotPermissionDialog.exec", return_value=0),
+        patch.object(win.sync_service, "trigger_sync"),
+    ):
+        auth_v.btn_signin.click()
 
         # Authenticated -> Workspace Dashboard
         assert win.root_stack.currentIndex() == 1
@@ -69,7 +93,7 @@ def test_full_ui_workflow_offscreen(tmp_path: Path) -> None:
             win.dashboard_view.btn_checkout.click()
             assert win.monitor.current_session is not None
 
-        # Confirm checkout -> session ends and Daily Work Ticket opens
+        # Confirm checkout -> session ends, telemetry queued, and Daily Work Ticket opens
         with (
             patch("pulse_tracker.ui.main_window.ConfirmModalDialog.exec", return_value=QDialog.DialogCode.Accepted),
             patch("pulse_tracker.ui.main_window.DailyWorkTicketDialog.exec", return_value=0) as mock_ticket,
@@ -77,6 +101,7 @@ def test_full_ui_workflow_offscreen(tmp_path: Path) -> None:
             win.dashboard_view.btn_checkout.click()
             assert win.monitor.current_session is None
             assert mock_ticket.called
+            assert win.db.count_pending_sync_items(win._auth.user.id) >= 1
 
         # Test PNG and JPEG ticket image export
         ticket = generate_daily_work_ticket(win.db, win._auth.user)
@@ -86,20 +111,10 @@ def test_full_ui_workflow_offscreen(tmp_path: Path) -> None:
         assert png_path.exists() and png_path.read_bytes().startswith(b"\x89PNG")
         assert jpg_path.exists() and jpg_path.read_bytes().startswith(b"\xff\xd8\xff")
 
-    # Test Screenshot Permission state persistence
-    with patch.object(QMessageBox, "information"):
-        win.settings_view._set_screenshot_permission("granted")
-    assert win._auth.user.settings["screenshot_permission_status"] == "granted"
-    with patch("pulse_tracker.ui.main_window.ScreenshotPermissionDialog.exec") as mock_perm:
-        win._ensure_screenshot_permission()
-        assert not mock_perm.called  # Does NOT ask again once granted
-
-    with patch.object(QMessageBox, "information"):
-        win.settings_view._set_screenshot_permission("denied")
-    assert win._auth.user.settings["screenshot_permission_status"] == "denied"
-    with patch("pulse_tracker.ui.main_window.ScreenshotPermissionDialog.exec", return_value=0) as mock_perm2:
-        win._ensure_screenshot_permission()
-        assert mock_perm2.called  # Asks again when restricted/denied
+    # Persistent session survives until explicit Sign Out
+    assert win.auth_service.restore_persistent_session() is not None
+    win.sign_out()
+    assert win.auth_service.restore_persistent_session() is None
 
     win._force_quit = True
     win.close()

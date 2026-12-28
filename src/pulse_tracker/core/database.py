@@ -82,8 +82,34 @@ class DatabaseManager:
                     last_login_at TEXT,
                     encryption_salt BLOB NOT NULL,
                     wrapped_vault_key TEXT NOT NULL,
-                    settings_json TEXT NOT NULL DEFAULT '{}'
+                    settings_json TEXT NOT NULL DEFAULT '{}',
+                    remote_id INTEGER,
+                    api_token TEXT NOT NULL DEFAULT '',
+                    api_base_url TEXT NOT NULL DEFAULT ''
                 );
+
+                CREATE TABLE IF NOT EXISTS persistent_session (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    api_token TEXT NOT NULL DEFAULT '',
+                    api_base_url TEXT NOT NULL DEFAULT '',
+                    wrapped_vault_local TEXT NOT NULL,
+                    saved_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS sync_queue (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    kind TEXT NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL,
+                    sent_at TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_sync_queue_pending
+                    ON sync_queue(user_id, status, id);
 
                 CREATE TABLE IF NOT EXISTS work_sessions (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -165,6 +191,16 @@ class DatabaseManager:
                 cur.execute(
                     "ALTER TABLE activity_events ADD COLUMN web_app TEXT NOT NULL DEFAULT ''"
                 )
+            u_cols = {
+                str(r["name"])
+                for r in cur.execute("PRAGMA table_info(users)").fetchall()
+            }
+            if "remote_id" not in u_cols:
+                cur.execute("ALTER TABLE users ADD COLUMN remote_id INTEGER")
+            if "api_token" not in u_cols:
+                cur.execute("ALTER TABLE users ADD COLUMN api_token TEXT NOT NULL DEFAULT ''")
+            if "api_base_url" not in u_cols:
+                cur.execute("ALTER TABLE users ADD COLUMN api_base_url TEXT NOT NULL DEFAULT ''")
 
     def close(self) -> None:
         with self._lock:
@@ -288,10 +324,157 @@ class DatabaseManager:
                 (new_password_hash, new_salt, new_wrapped_vault_key, user_id),
             )
 
+    def upsert_remote_user(
+        self,
+        remote_id: int,
+        full_name: str,
+        username: str,
+        role: str,
+        password_hash: str,
+        encryption_salt: bytes,
+        wrapped_vault_key: str,
+        api_token: str,
+        api_base_url: str,
+        settings: dict[str, Any] | None = None,
+    ) -> tuple[User, bytes | None]:
+        """Insert or update a remote Admin-managed user in local SQLite cache."""
+        now = utc_now()
+        merged_settings = {**DEFAULT_SETTINGS, **(settings or {})}
+        with self._lock:
+            existing = self.get_user_auth_row(username)
+            if existing is not None:
+                uid = int(existing["id"])
+                prev_settings = json.loads(existing["settings_json"] or "{}")
+                combined_settings = {**prev_settings, **merged_settings}
+                self._conn.execute(
+                    """
+                    UPDATE users
+                    SET full_name = ?, role = ?, password_hash = ?,
+                        last_login_at = ?, remote_id = ?, api_token = ?, api_base_url = ?,
+                        settings_json = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        full_name.strip(),
+                        role.strip() or "Member",
+                        password_hash,
+                        _dt_to_iso(now),
+                        remote_id,
+                        api_token,
+                        api_base_url,
+                        json.dumps(combined_settings),
+                        uid,
+                    ),
+                )
+            else:
+                cur = self._conn.execute(
+                    """
+                    INSERT INTO users (
+                        full_name, username, password_hash, role,
+                        created_at, last_login_at, encryption_salt, wrapped_vault_key,
+                        settings_json, remote_id, api_token, api_base_url
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        full_name.strip(),
+                        username.strip(),
+                        password_hash,
+                        role.strip() or "Member",
+                        _dt_to_iso(now),
+                        _dt_to_iso(now),
+                        encryption_salt,
+                        wrapped_vault_key,
+                        json.dumps(merged_settings),
+                        remote_id,
+                        api_token,
+                        api_base_url,
+                    ),
+                )
+                uid = int(cur.lastrowid)
+        user = self.get_user_by_id(uid)
+        assert user is not None
+        return user, None
+
+    def save_persistent_session(
+        self,
+        user_id: int,
+        api_token: str,
+        api_base_url: str,
+        wrapped_vault_local: str,
+    ) -> None:
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO persistent_session (id, user_id, api_token, api_base_url, wrapped_vault_local, saved_at)
+                VALUES (1, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    user_id = excluded.user_id,
+                    api_token = excluded.api_token,
+                    api_base_url = excluded.api_base_url,
+                    wrapped_vault_local = excluded.wrapped_vault_local,
+                    saved_at = excluded.saved_at
+                """,
+                (user_id, api_token, api_base_url, wrapped_vault_local, _dt_to_iso(utc_now())),
+            )
+
+    def get_persistent_session(self) -> sqlite3.Row | None:
+        with self._lock:
+            return self._conn.execute("SELECT * FROM persistent_session WHERE id = 1").fetchone()
+
+    def clear_persistent_session(self) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM persistent_session")
+
+    def enqueue_sync_item(self, user_id: int, kind: str, payload: dict[str, Any]) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO sync_queue (user_id, kind, payload_json, status, attempts, created_at)
+                VALUES (?, ?, ?, 'pending', 0, ?)
+                """,
+                (user_id, kind, json.dumps(payload), _dt_to_iso(utc_now())),
+            )
+            return int(cur.lastrowid)
+
+    def list_pending_sync_items(self, user_id: int, limit: int = 50) -> list[sqlite3.Row]:
+        with self._lock:
+            return self._conn.execute(
+                """
+                SELECT * FROM sync_queue
+                WHERE user_id = ? AND status = 'pending'
+                ORDER BY id ASC
+                LIMIT ?
+                """,
+                (user_id, limit),
+            ).fetchall()
+
+    def mark_sync_item_sent(self, item_id: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE sync_queue SET status = 'sent', sent_at = ? WHERE id = ?",
+                (_dt_to_iso(utc_now()), item_id),
+            )
+
+    def increment_sync_attempt(self, item_id: int) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE sync_queue SET attempts = attempts + 1 WHERE id = ?",
+                (item_id,),
+            )
+
+    def count_pending_sync_items(self, user_id: int) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS cnt FROM sync_queue WHERE user_id = ? AND status = 'pending'",
+                (user_id,),
+            ).fetchone()
+            return int(row["cnt"]) if row else 0
+
     @staticmethod
     def _row_to_user(row: sqlite3.Row) -> User:
         raw_settings = json.loads(row["settings_json"] or "{}")
         settings = {**DEFAULT_SETTINGS, **raw_settings}
+        keys = set(row.keys())
         return User(
             id=int(row["id"]),
             full_name=str(row["full_name"]),
@@ -301,6 +484,9 @@ class DatabaseManager:
             last_login_at=_iso_to_dt(row["last_login_at"]),
             encryption_salt=bytes(row["encryption_salt"]),
             settings=settings,
+            remote_id=int(row["remote_id"]) if "remote_id" in keys and row["remote_id"] is not None else None,
+            api_token=str(row["api_token"]) if "api_token" in keys else "",
+            api_base_url=str(row["api_base_url"]) if "api_base_url" in keys else "",
         )
 
     # ------------------------------------------------------------------

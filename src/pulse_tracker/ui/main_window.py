@@ -26,6 +26,7 @@ from pulse_tracker.core.analytics import compute_dashboard_snapshot, generate_da
 from pulse_tracker.core.auth import AuthService, AuthSession
 from pulse_tracker.core.database import DatabaseManager
 from pulse_tracker.core.models import SessionStatus, Timeframe
+from pulse_tracker.core.sync_service import SyncService
 from pulse_tracker.tracking.monitor_service import ActivityMonitorService
 from pulse_tracker.tracking.screenshot import ScreenshotVault, check_os_screenshot_permission
 from pulse_tracker.ui.brand import get_logo_icon, get_logo_pixmap, get_vector_icon
@@ -127,6 +128,7 @@ class MainWindow(QMainWindow):
         self.db = db or DatabaseManager(self.data_dir / "pulse_tracker.db")
         self.auth_service = AuthService(self.db)
         self.vault = ScreenshotVault(self.data_dir / "screenshots")
+        self.sync_service = SyncService(self.db, self.vault, parent=self)
         self.monitor = ActivityMonitorService(
             db=self.db,
             vault=self.vault,
@@ -154,6 +156,9 @@ class MainWindow(QMainWindow):
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setInterval(5000)
         self._refresh_timer.timeout.connect(self.refresh_analytics)
+
+        self._telemetry_tick_counter = 0
+        QTimer.singleShot(0, self._restore_session_on_startup)
 
     def _build_ui(self) -> None:
         self.root_stack = QStackedWidget()
@@ -226,8 +231,11 @@ class MainWindow(QMainWindow):
         self.user_name_lbl.setStyleSheet("font-weight: 700; font-size: 13px;")
         self.user_role_lbl = QLabel("@user")
         self.user_role_lbl.setStyleSheet(f"color: {PALETTE['text_muted']}; font-size: 11.5px;")
+        self.sync_status_lbl = QLabel("● Syncing...")
+        self.sync_status_lbl.setStyleSheet(f"color: {PALETTE['teal_dark']}; font-size: 11px; font-weight: 700;")
         ub_lay.addWidget(self.user_name_lbl)
         ub_lay.addWidget(self.user_role_lbl)
+        ub_lay.addWidget(self.sync_status_lbl)
 
         foot_btns = QHBoxLayout()
         foot_btns.setSpacing(6)
@@ -271,8 +279,12 @@ class MainWindow(QMainWindow):
 
         self.monitor.session_changed.connect(self._on_session_changed)
         self.monitor.stats_tick.connect(self.dashboard_view.update_live_controls)
-        self.monitor.screenshot_taken.connect(lambda _rec: self.refresh_analytics())
+        self.monitor.activity_recorded.connect(self._on_activity_recorded)
+        self.monitor.screenshot_taken.connect(self._on_screenshot_taken)
         self.monitor.auto_lock_requested.connect(self.lock_session)
+
+        self.sync_service.sync_status_changed.connect(self._on_sync_status_changed)
+        self.sync_service.policy_synced.connect(self._on_policy_synced)
 
         for view in (
             self.dashboard_view,
@@ -382,7 +394,39 @@ class MainWindow(QMainWindow):
         if confirm.exec() != QDialog.DialogCode.Accepted:
             return
         self.monitor.check_out()
+        self.sync_service.enqueue_telemetry_snapshot(
+            self.monitor.current_window, self.monitor.is_idle, flush_now=True
+        )
         self.show_daily_ticket()
+
+    def _restore_session_on_startup(self) -> None:
+        session = self.auth_service.restore_persistent_session()
+        if session is not None:
+            self._on_authenticated(session)
+
+    def _on_activity_recorded(self, win_info, is_idle: bool) -> None:
+        self._telemetry_tick_counter += 1
+        # Enqueue & sync telemetry snapshot every ~15 polls (~30s) while active
+        if self._telemetry_tick_counter % 15 == 0:
+            self.sync_service.enqueue_telemetry_snapshot(win_info, is_idle, flush_now=True)
+
+    def _on_screenshot_taken(self, record) -> None:
+        self.refresh_analytics()
+        self.sync_service.enqueue_screenshot(record)
+
+    def _on_sync_status_changed(self, is_online: bool, _pending: int, label: str) -> None:
+        color = PALETTE["teal_dark"] if is_online else PALETTE["status_break"]
+        self.sync_status_lbl.setText(f"● {label}")
+        self.sync_status_lbl.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 700;")
+
+    def _on_policy_synced(self, _policy: dict) -> None:
+        if self._auth is None:
+            return
+        refreshed = self.db.get_user_by_id(self._auth.user.id)
+        if refreshed:
+            self._auth.user = refreshed
+            self.settings_view.set_auth_session(self._auth)
+            self.monitor.refresh_settings()
 
     def show_daily_ticket(self) -> None:
         """Display the consolidated Daily Work Ticket for today."""
@@ -404,6 +448,7 @@ class MainWindow(QMainWindow):
         self.settings_view.set_auth_session(session)
 
         self.monitor.attach_user(session)
+        self.sync_service.attach_user(session)
         self.root_stack.setCurrentIndex(1)
         self.navigate_to("dashboard")
         self._refresh_timer.start()
@@ -419,6 +464,10 @@ class MainWindow(QMainWindow):
     def _on_session_changed(self, session) -> None:
         self.dashboard_view.update_live_controls()
         self.refresh_analytics()
+        if session is not None:
+            self.sync_service.enqueue_telemetry_snapshot(
+                self.monitor.current_window, self.monitor.is_idle, flush_now=True
+            )
         if self._tray:
             if session is None:
                 self.tray_act_checkin.setText("Check In")
@@ -497,6 +546,8 @@ class MainWindow(QMainWindow):
 
         self._refresh_timer.stop()
         self.monitor.detach_user()
+        self.sync_service.detach_user()
+        self.auth_service.signout_persistent()
         self._auth = None
         self.auth_view.refresh_accounts()
         self.root_stack.setCurrentIndex(0)

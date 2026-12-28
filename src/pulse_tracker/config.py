@@ -10,6 +10,9 @@ from platformdirs import user_data_dir, user_config_dir
 APP_NAME = "Pulse Tracker"
 APP_SLUG = "PulseTracker"
 APP_VERSION = "1.0.0"
+DEFAULT_BACKEND_URL = os.environ.get(
+    "PULSE_TRACKER_API_URL", "https://pulse-tracker-admin.vercel.app"
+).rstrip("/")
 
 
 def get_bundle_dir() -> Path:

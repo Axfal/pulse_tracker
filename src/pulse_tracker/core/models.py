@@ -41,6 +41,9 @@ class User:
     last_login_at: datetime | None
     encryption_salt: bytes
     settings: dict[str, Any] = field(default_factory=dict)
+    remote_id: int | None = None
+    api_token: str = ""
+    api_base_url: str = ""
 
 
 @dataclass(slots=True)

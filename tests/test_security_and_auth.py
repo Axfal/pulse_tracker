@@ -69,6 +69,44 @@ def test_vault_key_preserved_across_password_rotation(auth_service: AuthService)
     assert auth_service.verify_unlock(re_signed, "OldPass123!") is False
 
 
+def test_online_signin_and_persistent_session_until_logout(auth_service: AuthService) -> None:
+    from unittest.mock import patch
+
+    mock_resp = (
+        200,
+        {
+            "token": "jwt.desktop.token",
+            "user": {
+                "id": 42,
+                "full_name": "Zara Malik",
+                "username": "zara_m",
+                "role": "Designer",
+            },
+            "policy": {
+                "poll_interval_seconds": 2,
+                "idle_threshold_seconds": 90,
+                "screenshots_enabled": True,
+                "screenshot_min_minutes": 1,
+                "screenshot_max_minutes": 10,
+            },
+        },
+    )
+    with patch("pulse_tracker.core.auth._post_json", return_value=mock_resp):
+        sess = auth_service.signin_online("zara_m", "Secret123!", "https://example.vercel.app")
+        assert sess.user.username == "zara_m"
+        assert sess.api_token == "jwt.desktop.token"
+        assert sess.user.settings["idle_threshold_seconds"] == 90
+
+    # Session persists across app restarts until explicit signout
+    restored = auth_service.restore_persistent_session()
+    assert restored is not None
+    assert restored.user.username == "zara_m"
+    assert restored.api_token == "jwt.desktop.token"
+
+    auth_service.signout_persistent()
+    assert auth_service.restore_persistent_session() is None
+
+
 def test_login_rate_limiter_lockout() -> None:
     limiter = LoginRateLimiter(max_attempts=3, lockout_seconds=20)
     for _ in range(2):
