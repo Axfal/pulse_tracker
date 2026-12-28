@@ -24,6 +24,8 @@ jobs:
           pip install -e ".[dev]"
 
       - name: Run test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: pytest -v
 
       - name: Build PulseTracker.exe via PyInstaller
@@ -32,13 +34,16 @@ jobs:
       - name: Zip portable Windows app
         shell: pwsh
         run: |
-          Compress-Archive -Path dist\PulseTracker\* -DestinationPath dist\PulseTracker-Windows-Portable.zip
+          Compress-Archive -Path dist\PulseTracker\* -DestinationPath dist\PulseTracker-Windows-Portable.zip -Force
 
       - name: Build Windows Setup Installer (Inno Setup)
         shell: pwsh
         run: |
-          choco install innosetup -y --no-progress
-          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" packaging\installer_windows.iss
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc packaging\installer_windows.iss
 
       - name: Upload Windows .exe artifacts
         uses: actions/upload-artifact@v4
