@@ -3,8 +3,10 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
   Activity,
+  Calendar,
   Camera,
   Check,
+  Clock,
   Copy,
   Download,
   Eye,
@@ -16,6 +18,7 @@ import {
   Menu,
   Plus,
   RefreshCw,
+  Search,
   Settings,
   Shield,
   Trash2,
@@ -48,6 +51,10 @@ interface AdminUserRow {
 
 interface DashboardData {
   timeframe: Timeframe;
+  range?: {
+    start_at: string;
+    end_at: string;
+  };
   totals: {
     active_seconds: number;
     idle_seconds: number;
@@ -56,11 +63,27 @@ interface DashboardData {
     sessions_count: number;
     screenshots_count: number;
   };
+  employee_attendance: Array<{
+    user_id: number;
+    full_name: string;
+    username: string;
+    role: string;
+    sessions_count: number;
+    first_checkin_at: string | null;
+    last_checkout_at: string | null;
+    has_active_shift: boolean;
+    active_seconds: number;
+    idle_seconds: number;
+    break_seconds: number;
+    total_shift_seconds: number;
+    focus_score: number;
+  }>;
   sessions: Array<{
     id: number;
     user_id: number;
     full_name: string;
     username: string;
+    role?: string;
     status: string;
     checkin_at: string;
     checkout_at: string | null;
@@ -122,6 +145,94 @@ function fmtDuration(sec: number): string {
   if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
   if (m > 0) return `${m}m ${String(rem).padStart(2, "0")}s`;
   return `${rem}s`;
+}
+
+function toLocalDateStr(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function getLocalTimeframeBounds(timeframe: Timeframe): {
+  startAt: string;
+  endAt: string;
+  startDate: string;
+  endDate: string;
+  label: string;
+} {
+  const now = new Date();
+  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
+  const dayEnd = new Date(dayStart.getTime() + 86_400_000);
+
+  let start = dayStart;
+  let end = dayEnd;
+  let label = dayStart.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+
+  if (timeframe === "weekly") {
+    start = new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() - 6, 0, 0, 0, 0);
+    label = `${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${dayStart.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+  } else if (timeframe === "monthly") {
+    start = new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() - 29, 0, 0, 0, 0);
+    label = `${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${dayStart.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
+  } else if (timeframe === "yearly") {
+    start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
+    end = new Date(now.getFullYear() + 1, 0, 1, 0, 0, 0, 0);
+    label = `Year ${now.getFullYear()}`;
+  }
+
+  const inclusiveEndDay = new Date(end.getTime() - 86_400_000);
+  return {
+    startAt: start.toISOString(),
+    endAt: end.toISOString(),
+    startDate: toLocalDateStr(start),
+    endDate: toLocalDateStr(inclusiveEndDay),
+    label,
+  };
+}
+
+function fmtDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function fmtTimeOnly(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
+function fmtDateOnly(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "—";
+  return d.toLocaleDateString(undefined, {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function computeSessionSpanSeconds(checkinAt: string, checkoutAt: string | null): number {
+  const start = new Date(checkinAt).getTime();
+  const end = checkoutAt ? new Date(checkoutAt).getTime() : Date.now();
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
+  return Math.max(0, (end - start) / 1000);
 }
 
 function PulseLogo({ size = 40 }: { size?: number }) {
@@ -193,11 +304,22 @@ export default function AdminPortalPage() {
   const [revealedIds, setRevealedIds] = useState<Record<number, boolean>>({});
   const [copiedId, setCopiedId] = useState<number | string | null>(null);
   const [previewShot, setPreviewShot] = useState<DashboardData["screenshots"][0] | null>(null);
+  const [sessionSearch, setSessionSearch] = useState("");
+  const [sessionStatusFilter, setSessionStatusFilter] = useState<string>("all");
 
   const loadAll = useCallback(async () => {
+    const bounds = getLocalTimeframeBounds(timeframe);
+    const dashQuery = new URLSearchParams({
+      userId: selectedUserId,
+      timeframe,
+      startAt: bounds.startAt,
+      endAt: bounds.endAt,
+      startDate: bounds.startDate,
+      endDate: bounds.endDate,
+    });
     const [uRes, dRes, pRes] = await Promise.all([
       fetch("/api/admin/users"),
-      fetch(`/api/admin/dashboard?userId=${selectedUserId}&timeframe=${timeframe}`),
+      fetch(`/api/admin/dashboard?${dashQuery.toString()}`),
       fetch("/api/admin/settings"),
     ]);
     if (uRes.status === 401) {
@@ -569,6 +691,67 @@ export default function AdminPortalPage() {
     </>
   );
 
+  const timeframeLabel = getLocalTimeframeBounds(timeframe).label;
+
+  const filteredSessions = (dashboard?.sessions ?? []).filter((s) => {
+    if (sessionStatusFilter !== "all" && s.status !== sessionStatusFilter) {
+      return false;
+    }
+    const q = sessionSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      s.full_name.toLowerCase().includes(q) ||
+      s.username.toLowerCase().includes(q) ||
+      (s.current_app || "").toLowerCase().includes(q) ||
+      (s.current_web_app || "").toLowerCase().includes(q)
+    );
+  });
+
+  const exportAttendanceCsv = () => {
+    const rows = filteredSessions.map((s) => {
+      const span = computeSessionSpanSeconds(s.checkin_at, s.checkout_at);
+      const total = s.active_seconds + s.idle_seconds;
+      const focus = total > 0 ? ((s.active_seconds / total) * 100).toFixed(1) : "0.0";
+      return [
+        s.full_name,
+        `@${s.username}`,
+        s.role ?? "Member",
+        fmtDateOnly(s.checkin_at),
+        fmtDateTime(s.checkin_at),
+        s.checkout_at ? fmtDateTime(s.checkout_at) : "Active / Checked In",
+        fmtDuration(span),
+        fmtDuration(s.active_seconds),
+        fmtDuration(s.idle_seconds),
+        fmtDuration(s.break_seconds),
+        `${focus}%`,
+        s.status,
+      ];
+    });
+    const header = [
+      "Employee",
+      "Username",
+      "Role",
+      "Date",
+      "Check-In Time",
+      "Check-Out Time",
+      "Shift Duration",
+      "Active Time",
+      "Idle Time",
+      "Break Time",
+      "Focus %",
+      "Status",
+    ];
+    const escapeCell = (v: string) => `"${String(v).replaceAll('"', '""')}"`;
+    const csv = [header, ...rows].map((r) => r.map(escapeCell).join(",")).join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `pulse-attendance-${timeframe}-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-[#F0F2F5] text-[#111B21]">
       {/* Mobile & Tablet Top Navbar */}
@@ -631,6 +814,11 @@ export default function AdminPortalPage() {
               </span>
               <span>•</span>
               <span>{users.filter((u) => u.is_online).length} Online Now</span>
+              <span>•</span>
+              <span className="inline-flex items-center gap-1 text-[#008069]">
+                <Calendar size={13} />
+                <span className="capitalize">{timeframe}</span>: {timeframeLabel}
+              </span>
             </div>
           </div>
 
@@ -742,6 +930,232 @@ export default function AdminPortalPage() {
                       <tr>
                         <td colSpan={7} className="p-6 text-center text-[#667781]">
                           No users created yet. Open &ldquo;Users &amp; Passwords&rdquo; to create your first user.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Period Attendance Summary (Daily / Weekly / Monthly / Yearly) */}
+            <div className="bg-white border border-[#E2E8EE] rounded-2xl p-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                <div>
+                  <h2 className="text-sm font-bold text-[#111B21] flex items-center gap-2">
+                    <Calendar size={16} className="text-[#00A884]" />
+                    <span className="capitalize">{timeframe}</span> Attendance &amp; Time Summary
+                  </h2>
+                  <p className="text-[11px] text-[#667781] mt-0.5">
+                    Per-employee check-in/check-out rollup and time breakdown for {timeframeLabel}. Click a row to filter.
+                  </p>
+                </div>
+                {selectedUserId !== "all" && (
+                  <button
+                    onClick={() => setSelectedUserId("all")}
+                    className="self-start sm:self-auto px-3 py-1 rounded-lg bg-[#E7F8F2] text-[#008069] text-xs font-bold cursor-pointer hover:bg-[#D9FDD3]"
+                  >
+                    Show All Employees
+                  </button>
+                )}
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="bg-[#008069] text-white">
+                      <th className="p-2.5 rounded-tl-lg">Employee</th>
+                      <th className="p-2.5">Shifts</th>
+                      <th className="p-2.5">First Check-In</th>
+                      <th className="p-2.5">Last Check-Out</th>
+                      <th className="p-2.5">Shift Span</th>
+                      <th className="p-2.5">Active Time</th>
+                      <th className="p-2.5">Idle Time</th>
+                      <th className="p-2.5">Break Time</th>
+                      <th className="p-2.5 rounded-tr-lg">Focus</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(dashboard?.employee_attendance ?? []).map((emp) => (
+                      <tr
+                        key={emp.user_id}
+                        onClick={() =>
+                          setSelectedUserId(
+                            selectedUserId === String(emp.user_id) ? "all" : String(emp.user_id)
+                          )
+                        }
+                        className="border-b border-[#EDF1F5] hover:bg-[#F7F8FA] cursor-pointer"
+                        title="Click to filter by this employee"
+                      >
+                        <td className="p-2.5">
+                          <div className="font-bold text-[#111B21]">
+                            {emp.full_name}{" "}
+                            <span className="text-[#667781] font-normal">@{emp.username}</span>
+                          </div>
+                          <div className="text-[11px] text-[#667781]">{emp.role}</div>
+                        </td>
+                        <td className="p-2.5 font-mono-tabular font-bold">{emp.sessions_count}</td>
+                        <td className="p-2.5 font-mono-tabular whitespace-nowrap">
+                          {timeframe === "daily"
+                            ? fmtTimeOnly(emp.first_checkin_at)
+                            : fmtDateTime(emp.first_checkin_at)}
+                        </td>
+                        <td className="p-2.5 font-mono-tabular whitespace-nowrap">
+                          {emp.has_active_shift ? (
+                            <span className="px-2 py-0.5 rounded-full bg-[#D9FDD3] text-[#008069] font-bold">
+                              Active Now
+                            </span>
+                          ) : timeframe === "daily" ? (
+                            fmtTimeOnly(emp.last_checkout_at)
+                          ) : (
+                            fmtDateTime(emp.last_checkout_at)
+                          )}
+                        </td>
+                        <td className="p-2.5 font-mono-tabular">{fmtDuration(emp.total_shift_seconds)}</td>
+                        <td className="p-2.5 font-mono-tabular font-bold text-[#008069]">
+                          {fmtDuration(emp.active_seconds)}
+                        </td>
+                        <td className="p-2.5 font-mono-tabular">{fmtDuration(emp.idle_seconds)}</td>
+                        <td className="p-2.5 font-mono-tabular">{fmtDuration(emp.break_seconds)}</td>
+                        <td className="p-2.5 font-mono-tabular font-bold">
+                          {emp.focus_score.toFixed(1)}%
+                        </td>
+                      </tr>
+                    ))}
+                    {(dashboard?.employee_attendance ?? []).length === 0 && (
+                      <tr>
+                        <td colSpan={9} className="p-6 text-center text-[#667781]">
+                          No attendance records for this timeframe yet.
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Detailed Check-In & Check-Out Shift Logs */}
+            <div className="bg-white border border-[#E2E8EE] rounded-2xl p-5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 mb-4">
+                <div>
+                  <h2 className="text-sm font-bold text-[#111B21] flex items-center gap-2">
+                    <Clock size={16} className="text-[#00A884]" />
+                    Detailed Check-In &amp; Check-Out Logs ({filteredSessions.length})
+                  </h2>
+                  <p className="text-[11px] text-[#667781] mt-0.5">
+                    Every shift recorded during {timeframeLabel} with exact check-in, check-out, active, idle, and break durations.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 sm:flex-none min-w-[180px]">
+                    <Search
+                      size={14}
+                      className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#667781]"
+                    />
+                    <input
+                      value={sessionSearch}
+                      onChange={(e) => setSessionSearch(e.target.value)}
+                      placeholder="Filter employee or app..."
+                      className="w-full h-8 pl-8 pr-3 rounded-lg border border-[#CBD5E1] text-xs focus:outline-none focus:border-[#00A884]"
+                    />
+                  </div>
+                  <select
+                    value={sessionStatusFilter}
+                    onChange={(e) => setSessionStatusFilter(e.target.value)}
+                    className="h-8 px-2.5 rounded-lg border border-[#CBD5E1] bg-white text-xs font-semibold"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="checked_in">Checked In</option>
+                    <option value="on_break">On Break</option>
+                    <option value="checked_out">Checked Out</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={exportAttendanceCsv}
+                    disabled={filteredSessions.length === 0}
+                    className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#E7F8F2] text-[#008069] border border-[#BCEAD5] text-xs font-bold cursor-pointer hover:bg-[#D9FDD3] disabled:opacity-50"
+                  >
+                    <Download size={13} /> Export CSV
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="bg-[#008069] text-white">
+                      <th className="p-2.5 rounded-tl-lg">Employee</th>
+                      <th className="p-2.5">Date</th>
+                      <th className="p-2.5">Check-In Time</th>
+                      <th className="p-2.5">Check-Out Time</th>
+                      <th className="p-2.5">Shift Duration</th>
+                      <th className="p-2.5">Active Time</th>
+                      <th className="p-2.5">Idle Time</th>
+                      <th className="p-2.5">Break Time</th>
+                      <th className="p-2.5">Focus</th>
+                      <th className="p-2.5 rounded-tr-lg">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredSessions.map((s) => {
+                      const spanSec = computeSessionSpanSeconds(s.checkin_at, s.checkout_at);
+                      const grand = s.active_seconds + s.idle_seconds;
+                      const focus = grand > 0 ? (s.active_seconds / grand) * 100 : 0;
+                      const statusCls =
+                        s.status === "checked_in"
+                          ? "bg-[#D9FDD3] text-[#008069]"
+                          : s.status === "on_break"
+                          ? "bg-amber-100 text-amber-800"
+                          : "bg-slate-100 text-slate-700";
+                      return (
+                        <tr key={s.id} className="border-b border-[#EDF1F5] hover:bg-[#F7F8FA]">
+                          <td className="p-2.5">
+                            <div className="font-bold text-[#111B21]">
+                              {s.full_name}{" "}
+                              <span className="text-[#667781] font-normal">@{s.username}</span>
+                            </div>
+                            {s.current_app && s.status !== "checked_out" && (
+                              <div className="text-[11px] text-[#008069] truncate max-w-[180px]">
+                                {s.current_web_app
+                                  ? `${s.current_web_app} (${s.current_app})`
+                                  : s.current_app}
+                              </div>
+                            )}
+                          </td>
+                          <td className="p-2.5 whitespace-nowrap text-[#54656F]">
+                            {fmtDateOnly(s.checkin_at)}
+                          </td>
+                          <td className="p-2.5 font-mono-tabular font-semibold whitespace-nowrap">
+                            {fmtTimeOnly(s.checkin_at)}
+                          </td>
+                          <td className="p-2.5 font-mono-tabular whitespace-nowrap">
+                            {s.checkout_at ? (
+                              fmtTimeOnly(s.checkout_at)
+                            ) : (
+                              <span className="text-[#008069] font-bold">In Progress</span>
+                            )}
+                          </td>
+                          <td className="p-2.5 font-mono-tabular">{fmtDuration(spanSec)}</td>
+                          <td className="p-2.5 font-mono-tabular font-bold text-[#008069]">
+                            {fmtDuration(s.active_seconds)}
+                          </td>
+                          <td className="p-2.5 font-mono-tabular">{fmtDuration(s.idle_seconds)}</td>
+                          <td className="p-2.5 font-mono-tabular">{fmtDuration(s.break_seconds)}</td>
+                          <td className="p-2.5 font-mono-tabular font-semibold">
+                            {focus.toFixed(1)}%
+                          </td>
+                          <td className="p-2.5 whitespace-nowrap">
+                            <span className={`px-2 py-0.5 rounded-full font-bold capitalize ${statusCls}`}>
+                              {s.status.replace("_", " ")}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {filteredSessions.length === 0 && (
+                      <tr>
+                        <td colSpan={10} className="p-6 text-center text-[#667781]">
+                          No check-in/check-out sessions found for this timeframe and filter.
                         </td>
                       </tr>
                     )}

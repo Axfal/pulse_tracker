@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 import os
 import shutil
 import subprocess
@@ -17,6 +18,8 @@ from pulse_tracker.config import protect_immutable_file, secure_file_permissions
 from pulse_tracker.core.models import ScreenshotRecord
 from pulse_tracker.core.security import decrypt_bytes, encrypt_bytes
 from pulse_tracker.tracking.platform_tracker import _clean_subprocess_env
+
+logger = logging.getLogger(__name__)
 
 
 def check_os_screenshot_permission() -> tuple[bool, str]:
@@ -114,8 +117,8 @@ def capture_screen_image() -> Image.Image | None:
             img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
             if not _is_blank_image(img):
                 return img
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("mss capture failed: %s", exc)
 
     # 2. Linux Wayland / CLI fallbacks
     if sys.platform.startswith("linux"):
@@ -168,7 +171,8 @@ def capture_screen_image() -> Image.Image | None:
     except Exception:
         pass
 
-    # 4. Synthetic fallback only if headless offscreen environment blocks display grab
+    # 4. All screen capture backends unavailable or returned blank
+    logger.warning("capture_screen_image: all capture backends failed or returned blank")
     return None
 
 

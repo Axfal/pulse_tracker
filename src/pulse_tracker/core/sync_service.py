@@ -69,8 +69,13 @@ class SyncService(QObject):
         snap = compute_dashboard_snapshot(self.db, uid, Timeframe.DAILY, ref_dt=now)
         work_date = now.strftime("%Y-%m-%d")
 
+        sessions_list = list(snap.sessions)
+        active_sess = self.db.get_active_session(uid)
+        if active_sess is not None and all(s.id != active_sess.id for s in sessions_list):
+            sessions_list.append(active_sess)
+
         sessions_payload = []
-        for s in snap.sessions:
+        for s in sessions_list:
             sessions_payload.append(
                 {
                     "client_session_id": s.id,
@@ -174,15 +179,10 @@ class SyncService(QObject):
             base = auth.api_base_url.rstrip("/")
             token = auth.api_token
 
-            # 1. Fetch latest Admin policy
+            # 1. Fetch latest Admin policy (emit to GUI thread for thread-safe DB/settings merge)
             policy_data = self._http_json("GET", f"{base}/api/sync/policy", None, token)
             is_online = True
             if isinstance(policy_data, dict) and "idle_threshold_seconds" in policy_data:
-                updated = self.db.update_user_settings(
-                    auth.user.id,
-                    {**auth.user.settings, **policy_data},
-                )
-                auth.user = updated
                 self.policy_synced.emit(policy_data)
 
             # 2. Flush pending queue items

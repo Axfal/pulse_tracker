@@ -119,13 +119,6 @@ class ScreenshotsView(QWidget):
         self.chk_privacy_blur.toggled.connect(lambda: self.render_snapshot(self._snapshot) if self._snapshot else None)
         header.addWidget(self.chk_privacy_blur)
 
-        btn_snap = QPushButton("Capture Now")
-        btn_snap.setObjectName("PrimaryBtn")
-        btn_snap.setIcon(get_vector_icon("camera", "#FFFFFF", 16))
-        btn_snap.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_snap.clicked.connect(self.monitor.capture_manual_screenshot)
-        header.addWidget(btn_snap)
-
         self.timeframe_bar = TimeframeSelector(Timeframe.DAILY)
         self.timeframe_bar.timeframe_changed.connect(self.timeframe_changed.emit)
         header.addWidget(self.timeframe_bar)
@@ -183,7 +176,7 @@ class ScreenshotsView(QWidget):
             el.setContentsMargins(32, 48, 32, 48)
             lbl = QLabel(
                 "No screenshots captured for this timeframe.\n"
-                "Check In to enable random background captures, or press 'Capture Now' above."
+                "Check In to enable automatic random background captures (every 1–10 minutes)."
             )
             lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lbl.setObjectName("MutedLabel")

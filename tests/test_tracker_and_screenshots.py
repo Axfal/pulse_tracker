@@ -75,3 +75,99 @@ def test_encrypted_screenshot_vault_roundtrip(vault: ScreenshotVault) -> None:
 
     # Audit screenshots are protected read-only (non-deletable)
     assert not bool(path.stat().st_mode & stat.S_IWRITE)
+
+
+def test_continuous_random_screenshots_not_starved_by_policy_sync(db, vault) -> None:
+    from datetime import timedelta
+    from unittest.mock import MagicMock, patch
+    from PySide6.QtWidgets import QApplication
+    from pulse_tracker.core.auth import AuthSession
+    from pulse_tracker.core.database import utc_now
+    from pulse_tracker.core.security import generate_vault_key, hash_password
+    from pulse_tracker.tracking.monitor_service import ActivityMonitorService
+    from pulse_tracker.tracking.platform_tracker import build_window_info
+
+    app = QApplication.instance() or QApplication([])
+    _ = app
+
+    key = generate_vault_key()
+    salt = b"0123456789abcdef"
+    user = db.create_user(
+        full_name="Test Worker",
+        username="worker1",
+        password_hash=hash_password("Secret#123"),
+        role="Member",
+        encryption_salt=salt,
+        wrapped_vault_key="wrapped",
+        settings={
+            "poll_interval_seconds": 2,
+            "idle_threshold_seconds": 120,
+            "screenshots_enabled": True,
+            "screenshot_permission_status": "granted",
+            "screenshot_min_minutes": 1,
+            "screenshot_max_minutes": 10,
+            "encrypt_screenshots": True,
+            "auto_lock_minutes": 15,
+        },
+    )
+    session = AuthSession(user=user, vault_key=key)
+
+    tracker = MagicMock()
+    tracker.get_idle_seconds.return_value = 0.0
+    tracker.get_active_window.return_value = build_window_info("code", "main.py - Visual Studio Code")
+
+    monitor = ActivityMonitorService(db, vault, tracker=tracker)
+    captured = []
+    monitor.screenshot_taken.connect(captured.append)
+
+    monitor.attach_user(session)
+    monitor.check_in()
+
+    first_target = monitor.next_screenshot_at
+    assert first_target is not None
+    delta_sec = (first_target - utc_now()).total_seconds()
+    assert 55 <= delta_sec <= 605
+    assert monitor._screenshot_timer.isActive()
+
+    # Repeated policy syncs with unchanged bounds must NOT reset the countdown
+    monitor.refresh_settings()
+    monitor.refresh_settings()
+    assert monitor.next_screenshot_at == first_target
+
+    img = Image.new("RGB", (320, 200), color=(0, 168, 132))
+    with patch("pulse_tracker.tracking.monitor_service.capture_screen_image", return_value=img):
+        # Simulate timer/poll firing at scheduled time -> Shot 1
+        monitor._next_screenshot_at = utc_now() - timedelta(seconds=1)
+        monitor._on_screenshot_timer()
+        assert len(captured) == 1
+        second_target = monitor.next_screenshot_at
+        assert second_target is not None
+        assert second_target > utc_now() + timedelta(seconds=50)
+
+        # Simulate second continuous capture -> Shot 2
+        monitor._next_screenshot_at = utc_now() - timedelta(seconds=1)
+        monitor._on_poll_tick(force_dt=2.0)
+        assert len(captured) == 2
+
+    # Break pauses scheduling; resume restarts it
+    monitor.toggle_break()
+    assert monitor.next_screenshot_at is None
+    assert not monitor._screenshot_timer.isActive()
+
+    monitor.toggle_break()
+    assert monitor.next_screenshot_at is not None
+    assert monitor._screenshot_timer.isActive()
+
+    # Transient capture failure schedules short 20s retry backoff
+    with patch("pulse_tracker.tracking.monitor_service.capture_screen_image", return_value=None):
+        monitor._next_screenshot_at = utc_now() - timedelta(seconds=1)
+        monitor._on_screenshot_timer()
+        assert len(captured) == 2
+        assert monitor.next_screenshot_at is not None
+        retry_delta = (monitor.next_screenshot_at - utc_now()).total_seconds()
+        assert 15 <= retry_delta <= 25
+
+    monitor.check_out()
+    assert monitor.next_screenshot_at is None
+    assert not monitor._screenshot_timer.isActive()
+    monitor.detach_user()

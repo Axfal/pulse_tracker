@@ -160,16 +160,9 @@ class DashboardView(QWidget):
         self.btn_checkout.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_checkout.clicked.connect(self.checkout_requested.emit)
 
-        self.btn_snap = QPushButton("Snap Now")
-        self.btn_snap.setIcon(get_vector_icon("camera", PALETTE["teal_dark"], 15))
-        self.btn_snap.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_snap.setToolTip("Capture a screenshot immediately")
-        self.btn_snap.clicked.connect(self.monitor.capture_manual_screenshot)
-
         btn_col.addWidget(self.btn_checkin)
         btn_col.addWidget(self.btn_break)
         btn_col.addWidget(self.btn_checkout)
-        btn_col.addWidget(self.btn_snap)
         b_lay.addLayout(btn_col)
         root.addWidget(banner)
 
@@ -377,7 +370,11 @@ class DashboardView(QWidget):
             else 120
         )
         next_shot = self.monitor.next_screenshot_at
-        if next_shot:
+        if next_shot and self.monitor._auth:
+            min_m = max(1, int(self.monitor._auth.user.settings.get("screenshot_min_minutes", 1)))
+            max_m = max(min_m, int(self.monitor._auth.user.settings.get("screenshot_max_minutes", 10)))
+            shot_note = f"Random screenshots active ({min_m}–{max_m}m)"
+        elif next_shot:
             shot_note = "Random screenshots active (1–10m)"
         else:
             shot_note = "Screenshots paused"

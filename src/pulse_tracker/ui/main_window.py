@@ -419,14 +419,17 @@ class MainWindow(QMainWindow):
         self.sync_status_lbl.setText(f"● {label}")
         self.sync_status_lbl.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 700;")
 
-    def _on_policy_synced(self, _policy: dict) -> None:
-        if self._auth is None:
+    def _on_policy_synced(self, policy: dict) -> None:
+        if self._auth is None or not isinstance(policy, dict):
             return
-        refreshed = self.db.get_user_by_id(self._auth.user.id)
-        if refreshed:
-            self._auth.user = refreshed
-            self.settings_view.set_auth_session(self._auth)
-            self.monitor.refresh_settings()
+        current = dict(self._auth.user.settings)
+        merged = {**current, **policy}
+        if merged == current:
+            return
+        updated = self.db.update_user_settings(self._auth.user.id, merged)
+        self._auth.user = updated
+        self.settings_view.set_auth_session(self._auth)
+        self.monitor.refresh_settings()
 
     def show_daily_ticket(self) -> None:
         """Display the consolidated Daily Work Ticket for today."""

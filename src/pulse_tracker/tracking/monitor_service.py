@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import logging
 import random
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Callable
 
 from PySide6.QtCore import QObject, QTimer, Signal
@@ -13,6 +14,11 @@ from pulse_tracker.core.database import DatabaseManager, utc_now
 from pulse_tracker.core.models import ScreenshotRecord, SessionStatus, WorkSession
 from pulse_tracker.tracking.platform_tracker import ActiveWindowInfo, PlatformTracker, build_window_info
 from pulse_tracker.tracking.screenshot import ScreenshotVault, capture_screen_image
+
+logger = logging.getLogger(__name__)
+
+_TRANSIENT_RETRY_SECONDS = 20
+_MAX_TRANSIENT_RETRIES = 3
 
 
 class ActivityMonitorService(QObject):
@@ -43,6 +49,8 @@ class ActivityMonitorService(QObject):
         self._last_poll_at: datetime | None = None
         self._break_started_at: datetime | None = None
         self._next_screenshot_at: datetime | None = None
+        self._scheduled_window: tuple[int, int] | None = None
+        self._screenshot_retry_count: int = 0
         self._current_window: ActiveWindowInfo = build_window_info("Pulse Tracker", "Dashboard")
         self._current_is_idle: bool = False
         self._current_os_idle_seconds: float = 0.0
@@ -54,6 +62,10 @@ class ActivityMonitorService(QObject):
         self._ui_timer = QTimer(self)
         self._ui_timer.setInterval(1000)
         self._ui_timer.timeout.connect(self._on_second_tick)
+
+        self._screenshot_timer = QTimer(self)
+        self._screenshot_timer.setSingleShot(True)
+        self._screenshot_timer.timeout.connect(self._on_screenshot_timer)
 
     @property
     def current_session(self) -> WorkSession | None:
@@ -85,7 +97,8 @@ class ActivityMonitorService(QObject):
             if existing.status == SessionStatus.ON_BREAK:
                 self._break_started_at = self.db.get_open_break_start(existing.id) or utc_now()
             self._start_timers()
-            self._schedule_next_screenshot()
+            if existing.status == SessionStatus.CHECKED_IN:
+                self._schedule_next_screenshot()
         self.session_changed.emit(self._session)
 
     def detach_user(self) -> None:
@@ -94,7 +107,7 @@ class ActivityMonitorService(QObject):
         self._auth = None
         self._session = None
         self._break_started_at = None
-        self._next_screenshot_at = None
+        self._clear_screenshot_schedule()
 
     def check_in(self) -> WorkSession | None:
         """Start a new work shift and begin activity + random screenshot tracking."""
@@ -108,6 +121,7 @@ class ActivityMonitorService(QObject):
         self._break_started_at = None
         self._idle_backfilled_for_streak = False
         self._current_os_idle_seconds = 0.0
+        self._screenshot_retry_count = 0
         self._start_timers()
         self._schedule_next_screenshot()
         self.session_changed.emit(self._session)
@@ -122,13 +136,14 @@ class ActivityMonitorService(QObject):
         if self._session.status == SessionStatus.CHECKED_IN:
             self._session = self.db.start_break(self._auth.user.id, self._session.id)
             self._break_started_at = utc_now()
-            self._next_screenshot_at = None
+            self._clear_screenshot_schedule()
         elif self._session.status == SessionStatus.ON_BREAK:
             self._session = self.db.resume_from_break(self._auth.user.id, self._session.id)
             self._break_started_at = None
             self._last_poll_at = utc_now()
             self._idle_backfilled_for_streak = False
             self._current_os_idle_seconds = 0.0
+            self._screenshot_retry_count = 0
             self._schedule_next_screenshot()
         self.session_changed.emit(self._session)
         return self._session
@@ -140,16 +155,10 @@ class ActivityMonitorService(QObject):
         finished = self.db.checkout_session(self._auth.user.id, self._session.id, notes=notes)
         self._session = None
         self._break_started_at = None
-        self._next_screenshot_at = None
+        self._clear_screenshot_schedule()
         self._stop_timers()
         self.session_changed.emit(None)
         return finished
-
-    def capture_manual_screenshot(self) -> ScreenshotRecord | None:
-        """Capture a screenshot on demand using current user vault settings."""
-        if self._auth is None:
-            return None
-        return self._perform_screenshot_capture()
 
     def live_break_seconds(self) -> float:
         """Return total break seconds including any active ongoing break."""
@@ -161,13 +170,31 @@ class ActivityMonitorService(QObject):
         return base
 
     def refresh_settings(self) -> None:
-        """Apply updated user settings (poll interval, screenshot window)."""
+        """Apply updated user settings without starving an active screenshot schedule."""
         if self._auth is None:
             return
-        poll_sec = int(self._auth.user.settings.get("poll_interval_seconds", 2))
+        cfg = self._auth.user.settings
+        poll_sec = int(cfg.get("poll_interval_seconds", 2))
         self._poll_timer.setInterval(max(1, poll_sec) * 1000)
-        if self._session and self._session.status == SessionStatus.CHECKED_IN:
+
+        if not self._is_screenshot_capture_allowed():
+            self._clear_screenshot_schedule()
+            return
+
+        new_window = self._get_screenshot_window_minutes(cfg)
+        if self._next_screenshot_at is None:
             self._schedule_next_screenshot()
+        elif self._scheduled_window != new_window:
+            # Clamp existing target into the updated window instead of resetting the countdown.
+            now = utc_now()
+            min_target = now + timedelta(minutes=new_window[0])
+            max_target = now + timedelta(minutes=new_window[1])
+            if self._next_screenshot_at > max_target:
+                self._schedule_next_screenshot()
+            elif self._next_screenshot_at < min_target and self._next_screenshot_at > now:
+                self._scheduled_window = new_window
+            else:
+                self._scheduled_window = new_window
 
     def _start_timers(self) -> None:
         poll_sec = 2
@@ -182,23 +209,91 @@ class ActivityMonitorService(QObject):
     def _stop_timers(self) -> None:
         self._poll_timer.stop()
         self._ui_timer.stop()
+        self._screenshot_timer.stop()
 
-    def _schedule_next_screenshot(self) -> None:
-        if self._auth is None:
-            self._next_screenshot_at = None
-            return
-        cfg = self._auth.user.settings
-        perm_granted = cfg.get("screenshot_permission_status") == "granted"
-        if not cfg.get("screenshots_enabled", True) or not perm_granted:
-            self._next_screenshot_at = None
-            return
+    def _clear_screenshot_schedule(self) -> None:
+        self._screenshot_timer.stop()
+        self._next_screenshot_at = None
+        self._scheduled_window = None
+        self._screenshot_retry_count = 0
+
+    @staticmethod
+    def _get_screenshot_window_minutes(cfg: dict) -> tuple[int, int]:
         min_min = max(1, int(cfg.get("screenshot_min_minutes", 1)))
         max_min = max(min_min, int(cfg.get("screenshot_max_minutes", 10)))
-        delay_sec = random.randint(min_min * 60, max_min * 60)
-        now = utc_now()
-        self._next_screenshot_at = datetime.fromtimestamp(
-            now.timestamp() + delay_sec, tz=now.tzinfo
+        return min_min, max_min
+
+    def _is_screenshot_capture_allowed(self) -> bool:
+        if self._auth is None or self._session is None:
+            return False
+        if self._session.status != SessionStatus.CHECKED_IN:
+            return False
+        cfg = self._auth.user.settings
+        perm_granted = cfg.get("screenshot_permission_status") == "granted"
+        return bool(cfg.get("screenshots_enabled", True) and perm_granted)
+
+    def _schedule_next_screenshot(self, delay_seconds_override: int | None = None) -> None:
+        if not self._is_screenshot_capture_allowed():
+            self._clear_screenshot_schedule()
+            return
+        assert self._auth is not None
+        cfg = self._auth.user.settings
+        min_min, max_min = self._get_screenshot_window_minutes(cfg)
+        delay_sec = (
+            max(1, int(delay_seconds_override))
+            if delay_seconds_override is not None
+            else random.randint(min_min * 60, max_min * 60)
         )
+        now = utc_now()
+        self._scheduled_window = (min_min, max_min)
+        self._next_screenshot_at = now + timedelta(seconds=delay_sec)
+        self._screenshot_timer.start(delay_sec * 1000)
+        logger.debug(
+            "Scheduled next random screenshot in %ds (window=%d-%dm)",
+            delay_sec,
+            min_min,
+            max_min,
+        )
+
+    def _on_screenshot_timer(self) -> None:
+        """Handle dedicated single-shot screenshot timer expiration."""
+        self._try_capture_scheduled_screenshot()
+
+    def _try_capture_scheduled_screenshot(self) -> bool:
+        """Capture if checked in, active, unlocked, and due; reschedule continuously."""
+        if not self._is_screenshot_capture_allowed():
+            self._clear_screenshot_schedule()
+            return False
+        assert self._auth is not None
+        if self._auth.is_locked or self._current_is_idle:
+            # Keep _next_screenshot_at due so capture fires promptly once user resumes activity.
+            return False
+        if self._next_screenshot_at is None or utc_now() < self._next_screenshot_at:
+            return False
+
+        record = self._perform_screenshot_capture()
+        if record is not None:
+            self._screenshot_retry_count = 0
+            self._schedule_next_screenshot()
+            return True
+
+        self._screenshot_retry_count += 1
+        if self._screenshot_retry_count <= _MAX_TRANSIENT_RETRIES:
+            logger.warning(
+                "Screenshot capture returned None (attempt %d/%d); retrying in %ds",
+                self._screenshot_retry_count,
+                _MAX_TRANSIENT_RETRIES,
+                _TRANSIENT_RETRY_SECONDS,
+            )
+            self._schedule_next_screenshot(delay_seconds_override=_TRANSIENT_RETRY_SECONDS)
+        else:
+            logger.warning(
+                "Screenshot capture failed %d consecutive times; resuming normal random interval",
+                self._screenshot_retry_count,
+            )
+            self._screenshot_retry_count = 0
+            self._schedule_next_screenshot()
+        return False
 
     def _on_second_tick(self) -> None:
         self.stats_tick.emit()
@@ -275,17 +370,13 @@ class ActivityMonitorService(QObject):
 
         self.activity_recorded.emit(win_info, is_idle)
 
-        # Check random screenshot trigger (only while active, checked in, and permitted)
-        perm_granted = cfg.get("screenshot_permission_status") == "granted"
+        # Safety-net trigger in case system sleep/wake or idle pause delayed the dedicated QTimer
         if (
-            perm_granted
-            and cfg.get("screenshots_enabled", True)
-            and not is_idle
+            not is_idle
             and self._next_screenshot_at is not None
             and now >= self._next_screenshot_at
         ):
-            self._perform_screenshot_capture()
-            self._schedule_next_screenshot()
+            self._try_capture_scheduled_screenshot()
 
     def _perform_screenshot_capture(self) -> ScreenshotRecord | None:
         if self._auth is None:
@@ -318,4 +409,5 @@ class ActivityMonitorService(QObject):
             file_size_bytes=size_bytes,
         )
         self.screenshot_taken.emit(record)
+        return record
         return record
