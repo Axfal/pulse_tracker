@@ -22,7 +22,11 @@ from PySide6.QtWidgets import (
 )
 
 from pulse_tracker.config import APP_NAME, APP_VERSION, PALETTE, get_data_dir
-from pulse_tracker.core.analytics import compute_dashboard_snapshot, generate_daily_work_ticket
+from pulse_tracker.core.analytics import (
+    compute_dashboard_snapshot,
+    format_duration,
+    generate_daily_work_ticket,
+)
 from pulse_tracker.core.auth import AuthService, AuthSession
 from pulse_tracker.core.database import DatabaseManager
 from pulse_tracker.core.models import SessionStatus, Timeframe
@@ -285,6 +289,7 @@ class MainWindow(QMainWindow):
 
         self.sync_service.sync_status_changed.connect(self._on_sync_status_changed)
         self.sync_service.policy_synced.connect(self._on_policy_synced)
+        self.sync_service.auth_rejected.connect(self._on_sync_auth_rejected)
 
         for view in (
             self.dashboard_view,
@@ -377,18 +382,26 @@ class MainWindow(QMainWindow):
         self.monitor.refresh_settings()
 
     def request_checkout_with_confirmation(self) -> None:
-        """Confirm before checking out, then display the consolidated Daily Work Ticket."""
+        """Confirm before checking out with live shift summary, then display the Daily Work Ticket."""
         if self._auth is None or self.monitor.current_session is None:
             return
+        sess = self.monitor.current_session
+        stats_rows = [
+            ("Checked In At", sess.checkin_at.strftime("%I:%M:%S %p")),
+            ("Active Work", format_duration(sess.active_seconds)),
+            ("Idle Time", format_duration(sess.idle_seconds)),
+            ("Break Time", format_duration(self.monitor.live_break_seconds())),
+        ]
         confirm = ConfirmModalDialog(
             title="Confirm Check Out",
             message=(
-                "Are you sure you want to check out now?\n\n"
-                "Your shift will end and Pulse Tracker will generate your Daily Work Ticket."
+                "Are you sure you want to end your current shift now?\n"
+                "Pulse Tracker will finalize your attendance and generate your Daily Work Ticket."
             ),
             confirm_text="Yes, Check Out",
-            cancel_text="Cancel",
+            cancel_text="Stay Checked In",
             danger=True,
+            stats_rows=stats_rows,
             parent=self,
         )
         if confirm.exec() != QDialog.DialogCode.Accepted:
@@ -418,6 +431,13 @@ class MainWindow(QMainWindow):
         color = PALETTE["teal_dark"] if is_online else PALETTE["status_break"]
         self.sync_status_lbl.setText(f"● {label}")
         self.sync_status_lbl.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 700;")
+
+    def _on_sync_auth_rejected(self, reason: str) -> None:
+        self.sync_status_lbl.setText("● Auth Rejected")
+        self.sync_status_lbl.setStyleSheet(
+            f"color: {PALETTE['status_danger']}; font-size: 11px; font-weight: 700;"
+        )
+        self.sync_status_lbl.setToolTip(reason)
 
     def _on_policy_synced(self, policy: dict) -> None:
         if self._auth is None or not isinstance(policy, dict):
@@ -535,17 +555,27 @@ class MainWindow(QMainWindow):
         if self._auth is None:
             return
         if self.monitor.current_session is not None:
+            sess = self.monitor.current_session
             confirm = ConfirmModalDialog(
-                title="Active Shift",
-                message="You are currently checked in. Check out and sign out?",
+                title="Active Shift — Check Out & Sign Out",
+                message="You are currently checked in. End your shift and sign out?",
                 confirm_text="Yes, Sign Out",
                 cancel_text="Cancel",
                 danger=True,
+                stats_rows=[
+                    ("Checked In At", sess.checkin_at.strftime("%I:%M:%S %p")),
+                    ("Active Work", format_duration(sess.active_seconds)),
+                    ("Idle Time", format_duration(sess.idle_seconds)),
+                    ("Break Time", format_duration(self.monitor.live_break_seconds())),
+                ],
                 parent=self,
             )
             if confirm.exec() != QDialog.DialogCode.Accepted:
                 return
             self.monitor.check_out("Signed out")
+            self.sync_service.enqueue_telemetry_snapshot(
+                self.monitor.current_window, self.monitor.is_idle, flush_now=True
+            )
 
         self._refresh_timer.stop()
         self.monitor.detach_user()
@@ -558,6 +588,9 @@ class MainWindow(QMainWindow):
     def quit_application(self) -> None:
         if self.monitor.current_session is not None:
             self.monitor.check_out("Application closed")
+            self.sync_service.enqueue_telemetry_snapshot(
+                self.monitor.current_window, self.monitor.is_idle, flush_now=False
+            )
         self._refresh_timer.stop()
         self.monitor.detach_user()
         self._force_quit = True

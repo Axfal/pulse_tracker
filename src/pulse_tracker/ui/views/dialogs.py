@@ -6,12 +6,13 @@ import html
 from pathlib import Path
 
 from PySide6.QtCore import QEvent, QEventLoop, QMarginsF, QObject, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QPageLayout, QPageSize, QPainter, QPdfWriter, QTextDocument
+from PySide6.QtGui import QColor, QGuiApplication, QKeyEvent, QPageLayout, QPageSize, QPainter, QPdfWriter, QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFileDialog,
     QFrame,
+    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -71,6 +72,10 @@ class CenteredModalOverlay(QWidget):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # type: ignore[override]
         if watched is self.parentWidget() and event.type() == QEvent.Type.Resize:
             self.setGeometry(self.parentWidget().rect())
+        if event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
+            if event.key() == Qt.Key.Key_Escape:
+                self.finish(False)
+                return True
         return super().eventFilter(watched, event)
 
     def paintEvent(self, event) -> None:  # type: ignore[override]
@@ -98,7 +103,7 @@ class CenteredModalOverlay(QWidget):
 
 
 class ConfirmModalDialog(QDialog):
-    """Centered Yes / Cancel confirmation alert styled in White & WhatsApp Teal."""
+    """Centered confirmation alert dialog styled in White & WhatsApp Teal with optional shift summary."""
 
     def __init__(
         self,
@@ -107,6 +112,7 @@ class ConfirmModalDialog(QDialog):
         confirm_text: str = "Yes, Check Out",
         cancel_text: str = "Cancel",
         danger: bool = True,
+        stats_rows: list[tuple[str, str]] | None = None,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -115,38 +121,88 @@ class ConfirmModalDialog(QDialog):
 
         self.card = QFrame()
         self.card.setObjectName("AuthCard")
-        self.card.setFixedWidth(440)
+        self.card.setFixedWidth(460)
+        shadow = QGraphicsDropShadowEffect(self.card)
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, 8)
+        shadow.setColor(QColor(17, 27, 33, 55))
+        self.card.setGraphicsEffect(shadow)
+
         lay = QVBoxLayout(self.card)
         lay.setContentsMargins(26, 24, 26, 22)
         lay.setSpacing(12)
 
-        logo = QLabel()
-        logo.setPixmap(get_logo_pixmap(44))
-        logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(logo)
+        badge_row = QHBoxLayout()
+        badge_row.addStretch(1)
+        icon_badge = QLabel()
+        icon_badge.setFixedSize(52, 52)
+        icon_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge_bg = PALETTE["status_danger_bg"] if danger else PALETTE["mint_soft"]
+        badge_border = "#FCA5A5" if danger else "#BCEAD5"
+        badge_fg = PALETTE["status_danger"] if danger else PALETTE["teal_dark"]
+        icon_badge.setStyleSheet(
+            f"background-color: {badge_bg}; border: 1px solid {badge_border}; border-radius: 26px;"
+        )
+        icon_badge.setPixmap(
+            get_vector_icon("stop" if danger else "shield", badge_fg, 22).pixmap(22, 22)
+        )
+        badge_row.addWidget(icon_badge)
+        badge_row.addStretch(1)
+        lay.addLayout(badge_row)
 
         h = QLabel(title)
         h.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        h.setStyleSheet("font-size: 17px; font-weight: 800;")
+        h.setStyleSheet(f"color: {PALETTE['text_primary']}; font-size: 18px; font-weight: 800;")
         lay.addWidget(h)
 
         body = QLabel(message)
         body.setWordWrap(True)
         body.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        body.setStyleSheet(f"color: {PALETTE['text_secondary']}; font-size: 13px; line-height: 1.4;")
+        body.setStyleSheet(f"color: {PALETTE['text_secondary']}; font-size: 13px; line-height: 1.45;")
         lay.addWidget(body)
+
+        if stats_rows:
+            stats_frame = QFrame()
+            stats_frame.setObjectName("ConfirmStatsBox")
+            stats_frame.setStyleSheet(
+                f"#ConfirmStatsBox {{ background-color: {PALETTE['bg_subtle']}; "
+                f"border: 1px solid {PALETTE['border']}; border-radius: 12px; }}"
+            )
+            sg = QGridLayout(stats_frame)
+            sg.setContentsMargins(14, 12, 14, 12)
+            sg.setHorizontalSpacing(14)
+            sg.setVerticalSpacing(8)
+            for idx, (k_txt, v_txt) in enumerate(stats_rows):
+                cell = QVBoxLayout()
+                cell.setSpacing(2)
+                kl = QLabel(k_txt)
+                kl.setStyleSheet(f"color: {PALETTE['text_muted']}; font-size: 11px; font-weight: 600;")
+                vl = QLabel(v_txt)
+                vl.setStyleSheet(f"color: {PALETTE['teal_dark']}; font-size: 13px; font-weight: 800;")
+                cell.addWidget(kl)
+                cell.addWidget(vl)
+                sg.addLayout(cell, idx // 2, idx % 2)
+            lay.addWidget(stats_frame)
+
         lay.addSpacing(4)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(10)
         btn_cancel = QPushButton(cancel_text)
-        btn_cancel.setMinimumHeight(40)
+        btn_cancel.setMinimumHeight(42)
         btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_cancel.clicked.connect(lambda: self._finish(False))
 
         btn_ok = QPushButton(confirm_text)
         btn_ok.setObjectName("DangerBtn" if danger else "PrimaryBtn")
-        btn_ok.setMinimumHeight(40)
+        btn_ok.setIcon(
+            get_vector_icon(
+                "stop" if danger else "play",
+                PALETTE["status_danger"] if danger else "#FFFFFF",
+                15,
+            )
+        )
+        btn_ok.setMinimumHeight(42)
         btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_ok.clicked.connect(lambda: self._finish(True))
 
@@ -216,7 +272,7 @@ class ScreenshotPermissionDialog(QDialog):
 
         points = [
             "Captured only while Checked In and Active (paused on Idle or Break).",
-            "Encrypted locally with AES/Fernet — never uploaded to any server.",
+            "Encrypted locally with AES/Fernet at rest and synced securely to your Admin Control Panel.",
             "Audit screenshots are read-only and non-deletable once stored.",
             "If denied or restricted, Pulse Tracker will ask again on next open.",
         ]

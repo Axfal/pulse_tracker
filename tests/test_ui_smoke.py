@@ -93,6 +93,20 @@ def test_full_ui_workflow_offscreen(tmp_path: Path) -> None:
         pdf_path = export_pdf(snap, win._auth.user, tmp_path / "report.pdf")
         assert pdf_path.exists() and pdf_path.stat().st_size > 500
 
+        # Verify Check-Out Alert Dialog UI renders shift summary cleanly
+        from pulse_tracker.ui.views.dialogs import ConfirmModalDialog
+        alert = ConfirmModalDialog(
+            title="Confirm Check Out",
+            message="End shift?",
+            stats_rows=[
+                ("Checked In At", "09:00:00 AM"),
+                ("Active Work", "2h 15m"),
+                ("Idle Time", "5m"),
+                ("Break Time", "10m"),
+            ],
+        )
+        assert "2h 15m" in "".join(lbl.text() for lbl in alert.findChildren(type(win.dashboard_view.greeting_lbl)))
+
         # Cancel checkout -> session stays active
         with patch("pulse_tracker.ui.main_window.ConfirmModalDialog.exec", return_value=QDialog.DialogCode.Rejected):
             win.dashboard_view.btn_checkout.click()

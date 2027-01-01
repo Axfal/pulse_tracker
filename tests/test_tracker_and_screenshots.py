@@ -149,6 +149,27 @@ def test_continuous_random_screenshots_not_starved_by_policy_sync(db, vault) -> 
         monitor._on_poll_tick(force_dt=2.0)
         assert len(captured) == 2
 
+        # Verify 3 more consecutive random intervals stay strictly in [1m, 10m] and keep firing
+        for expected_count in (3, 4, 5):
+            monitor._next_screenshot_at = utc_now() - timedelta(seconds=1)
+            monitor._on_screenshot_timer()
+            assert len(captured) == expected_count
+            nxt = monitor.next_screenshot_at
+            assert nxt is not None
+            nxt_delta = (nxt - utc_now()).total_seconds()
+            assert 55 <= nxt_delta <= 605
+
+        # Idle pauses capture without losing due shot; resuming activity captures immediately
+        tracker.get_idle_seconds.return_value = 300.0
+        monitor._next_screenshot_at = utc_now() - timedelta(seconds=1)
+        monitor._on_poll_tick(force_dt=2.0)
+        assert len(captured) == 5
+        assert monitor.next_screenshot_at is not None
+
+        tracker.get_idle_seconds.return_value = 0.0
+        monitor._on_poll_tick(force_dt=2.0)
+        assert len(captured) == 6
+
     # Break pauses scheduling; resume restarts it
     monitor.toggle_break()
     assert monitor.next_screenshot_at is None
@@ -162,7 +183,7 @@ def test_continuous_random_screenshots_not_starved_by_policy_sync(db, vault) -> 
     with patch("pulse_tracker.tracking.monitor_service.capture_screen_image", return_value=None):
         monitor._next_screenshot_at = utc_now() - timedelta(seconds=1)
         monitor._on_screenshot_timer()
-        assert len(captured) == 2
+        assert len(captured) == 6
         assert monitor.next_screenshot_at is not None
         retry_delta = (monitor.next_screenshot_at - utc_now()).total_seconds()
         assert 15 <= retry_delta <= 25

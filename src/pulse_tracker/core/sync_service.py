@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import threading
 import urllib.error
 import urllib.request
@@ -18,12 +19,15 @@ from pulse_tracker.core.models import ScreenshotRecord, Timeframe
 from pulse_tracker.tracking.platform_tracker import ActiveWindowInfo
 from pulse_tracker.tracking.screenshot import ScreenshotVault
 
+logger = logging.getLogger(__name__)
+
 
 class SyncService(QObject):
     """Queues desktop telemetry/screenshots offline and flushes to Vercel + NeonDB when online."""
 
     sync_status_changed = Signal(bool, int, str)  # is_online, pending_count, status_text
     policy_synced = Signal(dict)
+    auth_rejected = Signal(str)
 
     def __init__(
         self,
@@ -127,7 +131,8 @@ class SyncService(QObject):
 
         day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
         day_end = day_start + timedelta(days=1)
-        break_rows = self.db.list_break_intervals_in_range(uid, day_start, day_end)
+        break_start = min(day_start, active_sess.checkin_at) if active_sess else day_start
+        break_rows = self.db.list_break_intervals_in_range(uid, break_start, day_end)
         breaks_payload = [
             {
                 "client_break_id": b["id"],
@@ -208,6 +213,7 @@ class SyncService(QObject):
 
     def _run_sync_cycle(self, auth: AuthSession) -> None:
         is_online = False
+        auth_error_msg = ""
         try:
             base = auth.api_base_url.rstrip("/")
             token = auth.api_token
@@ -232,20 +238,40 @@ class SyncService(QObject):
                 try:
                     self._http_json("POST", endpoint, payload, token)
                     self.db.mark_sync_item_sent(item_id)
-                except Exception:
+                except urllib.error.HTTPError as exc:
                     self.db.increment_sync_attempt(item_id)
+                    if exc.code in (401, 403):
+                        auth_error_msg = "Session rejected by Admin (disabled or expired)."
+                        logger.warning("Sync auth rejected (%s) for %s", exc.code, kind)
+                        break
+                    logger.debug("Sync HTTP %s for %s item %s", exc.code, kind, item_id)
                     is_online = False
                     break
-        except Exception:
+                except Exception as exc:
+                    self.db.increment_sync_attempt(item_id)
+                    logger.debug("Sync failed for %s item %s: %s", kind, item_id, exc)
+                    is_online = False
+                    break
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                auth_error_msg = "Session rejected by Admin (disabled or expired)."
+                logger.warning("Policy sync auth rejected (%s)", exc.code)
+            is_online = False
+        except Exception as exc:
+            logger.debug("Sync cycle offline/error: %s", exc)
             is_online = False
         finally:
             self._last_online = is_online
             rem = self.db.count_pending_sync_items(auth.user.id)
-            label = (
-                "Online • Synced"
-                if (is_online and rem == 0)
-                else f"{'Online' if is_online else 'Offline'} • {rem} queued"
-            )
+            if auth_error_msg:
+                self.auth_rejected.emit(auth_error_msg)
+                label = f"Auth Rejected • {rem} queued"
+            else:
+                label = (
+                    "Online • Synced"
+                    if (is_online and rem == 0)
+                    else f"{'Online' if is_online else 'Offline'} • {rem} queued"
+                )
             self.sync_status_changed.emit(is_online, rem, label)
             with self._lock:
                 self._worker_busy = False

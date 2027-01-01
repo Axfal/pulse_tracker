@@ -186,12 +186,16 @@ export async function POST(req: NextRequest) {
       username: authUser.username,
       sessions_count: sessions.length,
       apps_count: appUsages.length,
+      breaks_count: breaks.length,
+      hourly_count: hourlyBuckets.length,
     });
 
     return NextResponse.json({
       ok: true,
       synced_sessions: sessions.length,
       synced_apps: appUsages.length,
+      synced_breaks: breaks.length,
+      synced_hourly: hourlyBuckets.length,
     });
   } catch (err) {
     return NextResponse.json(
