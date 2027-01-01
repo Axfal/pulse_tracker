@@ -324,11 +324,13 @@ class ScreenshotPermissionDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(10)
         self.btn_deny = QPushButton("Deny / Restrict")
+        self.btn_deny.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_deny.setMinimumHeight(40)
         self.btn_deny.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_deny.clicked.connect(self._on_deny)
 
         self.btn_grant = QPushButton("Grant Screenshot Permission")
+        self.btn_grant.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_grant.setObjectName("PrimaryBtn")
         self.btn_grant.setMinimumHeight(40)
         self.btn_grant.setIcon(get_vector_icon("shield", "#FFFFFF", 16))
@@ -412,7 +414,10 @@ class DailyWorkTicketDialog(QDialog):
 
         # Capture container (excludes action buttons so PNG/JPEG exports are clean)
         self.ticket_capture_area = QWidget()
-        self.ticket_capture_area.setStyleSheet(f"background-color: {PALETTE['bg_surface']};")
+        self.ticket_capture_area.setObjectName("TicketCaptureArea")
+        self.ticket_capture_area.setStyleSheet(
+            f"#TicketCaptureArea {{ background-color: {PALETTE['bg_surface']}; }}"
+        )
         cap_lay = QVBoxLayout(self.ticket_capture_area)
         cap_lay.setContentsMargins(4, 4, 4, 4)
         cap_lay.setSpacing(12)
@@ -426,21 +431,27 @@ class DailyWorkTicketDialog(QDialog):
             f"border-radius: 12px; }}"
         )
         bh = QHBoxLayout(banner)
-        bh.setContentsMargins(16, 12, 16, 12)
+        bh.setContentsMargins(16, 14, 16, 14)
         bh.setSpacing(12)
 
         logo = QLabel()
+        logo.setStyleSheet("background: transparent;")
         logo.setPixmap(get_logo_pixmap(40))
         bh.addWidget(logo)
 
         h_col = QVBoxLayout()
         h_col.setSpacing(2)
         t_lbl = QLabel(f"Daily Work Ticket  •  {self.ticket.ticket_id}")
-        t_lbl.setStyleSheet("color: #FFFFFF; font-size: 15px; font-weight: 800;")
+        t_lbl.setStyleSheet(
+            "color: #FFFFFF; font-size: 15px; font-weight: 800; background: transparent;"
+        )
         sub_lbl = QLabel(
             f"{self.ticket.user_full_name} (@{self.ticket.username}) • {self.ticket.date_label}"
         )
-        sub_lbl.setStyleSheet("color: #E7F8F2; font-size: 12px; font-weight: 600;")
+        sub_lbl.setWordWrap(True)
+        sub_lbl.setStyleSheet(
+            "color: #E7F8F2; font-size: 12px; font-weight: 600; background: transparent;"
+        )
         h_col.addWidget(t_lbl)
         h_col.addWidget(sub_lbl)
         bh.addLayout(h_col, 1)
@@ -537,29 +548,36 @@ class DailyWorkTicketDialog(QDialog):
 
         self.btn_copy = QPushButton("Copy Ticket")
         self.btn_copy.setObjectName("PrimaryBtn")
+        self.btn_copy.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.btn_copy.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy.clicked.connect(self._copy_ticket)
 
         btn_png = QPushButton("PNG")
+        btn_png.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn_png.setIcon(get_vector_icon("download", PALETTE["teal_dark"], 15))
         btn_png.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_png.clicked.connect(lambda: self._save_image("png"))
 
         btn_jpg = QPushButton("JPEG")
+        btn_jpg.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn_jpg.setIcon(get_vector_icon("download", PALETTE["teal_dark"], 15))
         btn_jpg.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_jpg.clicked.connect(lambda: self._save_image("jpg"))
 
         btn_pdf = QPushButton("PDF")
+        btn_pdf.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn_pdf.setIcon(get_vector_icon("download", PALETTE["teal_dark"], 15))
         btn_pdf.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_pdf.clicked.connect(self._save_pdf)
 
         btn_txt = QPushButton(".txt")
+        btn_txt.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn_txt.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_txt.clicked.connect(self._save_txt)
 
         btn_close = QPushButton("Close")
+        btn_close.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_close.clicked.connect(self._close_modal)
 
         actions.addWidget(self.btn_copy)
