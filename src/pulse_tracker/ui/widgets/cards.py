@@ -86,6 +86,7 @@ class TimeframeSelector(QWidget):
         for tf in (Timeframe.DAILY, Timeframe.WEEKLY, Timeframe.MONTHLY, Timeframe.YEARLY):
             btn = QPushButton(tf.label)
             btn.setObjectName("SegmentBtn")
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setProperty("active", tf == initial)
             btn.clicked.connect(lambda _checked=False, t=tf: self.set_timeframe(t, emit=True))

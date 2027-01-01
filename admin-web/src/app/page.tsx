@@ -39,6 +39,7 @@ import {
   getLocalTimeframeBounds,
   type Timeframe,
 } from "@/lib/timeframes";
+import { useRealtimeSync } from "@/lib/useRealtimeSync";
 
 type NavTab = "overview" | "users" | "screenshots" | "policy";
 
@@ -187,8 +188,6 @@ export default function AdminPortalPage() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [timeframe, setTimeframe] = useState<Timeframe>("daily");
   const [selectedUserId, setSelectedUserId] = useState<string>("all");
-  const [streamOnline, setStreamOnline] = useState(false);
-  const [lastPulseLabel, setLastPulseLabel] = useState("Connecting...");
 
   const [users, setUsers] = useState<AdminUserRow[]>([]);
   const [downloadUrl, setDownloadUrl] = useState("");
@@ -232,9 +231,9 @@ export default function AdminPortalPage() {
       endDate: bounds.endDate,
     });
     const [uRes, dRes, pRes] = await Promise.all([
-      fetch("/api/admin/users"),
-      fetch(`/api/admin/dashboard?${dashQuery.toString()}`),
-      fetch("/api/admin/settings"),
+      fetch("/api/admin/users", { cache: "no-store" }),
+      fetch(`/api/admin/dashboard?${dashQuery.toString()}`, { cache: "no-store" }),
+      fetch("/api/admin/settings", { cache: "no-store" }),
     ]);
     if (uRes.status === 401) {
       setIsAdmin(false);
@@ -270,31 +269,10 @@ export default function AdminPortalPage() {
     loadAll();
   }, [isAdmin, loadAll]);
 
-  // Real-time SSE stream for instant updates
-  useEffect(() => {
-    if (!isAdmin) return;
-    const es = new EventSource("/api/realtime/stream");
-    es.addEventListener("connected", () => {
-      setStreamOnline(true);
-      setLastPulseLabel("Live Stream Connected");
-    });
-    es.addEventListener("pulse", (ev) => {
-      try {
-        const parsed = JSON.parse((ev as MessageEvent).data);
-        setLastPulseLabel(`Live event: ${parsed.event_type}`);
-      } catch {
-        setLastPulseLabel("Live update received");
-      }
-      loadAll();
-    });
-    es.onerror = () => {
-      setStreamOnline(false);
-      setLastPulseLabel("Reconnecting stream...");
-    };
-    return () => {
-      es.close();
-    };
-  }, [isAdmin, loadAll]);
+  const { streamOnline, lastPulseLabel } = useRealtimeSync({
+    enabled: isAdmin,
+    onRefresh: loadAll,
+  });
 
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();

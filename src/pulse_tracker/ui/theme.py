@@ -50,6 +50,11 @@ def build_stylesheet(ui_family: str = UI_FONT_FAMILY, mono_family: str = MONO_FO
         font-family: "{ui_family}", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
         color: {p['text_primary']};
         font-size: 13px;
+        outline: none;
+    }}
+
+    QLabel {{
+        background-color: transparent;
     }}
 
     QMainWindow, QDialog {{
@@ -151,6 +156,11 @@ def build_stylesheet(ui_family: str = UI_FONT_FAMILY, mono_family: str = MONO_FO
         padding: 8px 15px;
         font-weight: 600;
         color: {p['text_primary']};
+        outline: none;
+    }}
+    QPushButton:focus, QPushButton#NavBtn:focus, QPushButton#SegmentBtn:focus,
+    QTabBar::tab:focus, QCheckBox:focus, QTableWidget:focus, QAbstractItemView:focus {{
+        outline: none;
     }}
     QPushButton:hover {{
         background-color: {p['bg_subtle']};

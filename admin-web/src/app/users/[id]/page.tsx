@@ -29,6 +29,7 @@ import {
   type HourlyRow,
   type Timeframe,
 } from "@/lib/timeframes";
+import { useRealtimeSync } from "@/lib/useRealtimeSync";
 
 interface UserDetailsResponse {
   timeframe: Timeframe;
@@ -138,7 +139,9 @@ export default function UserDetailPage() {
         startDate: bounds.startDate,
         endDate: bounds.endDate,
       });
-      const res = await fetch(`/api/admin/users/${userId}/details?${q.toString()}`);
+      const res = await fetch(`/api/admin/users/${userId}/details?${q.toString()}`, {
+        cache: "no-store",
+      });
       if (res.status === 401) {
         router.push("/");
         return;
@@ -161,20 +164,11 @@ export default function UserDetailPage() {
     loadDetails();
   }, [loadDetails]);
 
-  useEffect(() => {
-    const es = new EventSource("/api/realtime/stream");
-    es.addEventListener("pulse", (ev) => {
-      try {
-        const parsed = JSON.parse((ev as MessageEvent).data);
-        if (!parsed?.user_id || String(parsed.user_id) === String(userId)) {
-          loadDetails();
-        }
-      } catch {
-        loadDetails();
-      }
-    });
-    return () => es.close();
-  }, [userId, loadDetails]);
+  useRealtimeSync({
+    enabled: Boolean(userId),
+    filterUserId: userId,
+    onRefresh: loadDetails,
+  });
 
   const timelineBuckets = useMemo(
     () => buildTimelineBuckets(timeframe, data?.hourly_activity ?? []),

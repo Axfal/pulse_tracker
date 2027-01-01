@@ -44,7 +44,7 @@ class SyncService(QObject):
         self._last_online = False
 
         self._timer = QTimer(self)
-        self._timer.setInterval(20_000)
+        self._timer.setInterval(10_000)
         self._timer.timeout.connect(self.trigger_sync)
 
     def attach_user(self, session: AuthSession) -> None:

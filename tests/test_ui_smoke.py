@@ -59,11 +59,14 @@ def test_full_ui_workflow_offscreen(tmp_path: Path) -> None:
     ):
         auth_v.btn_signin.click()
 
-        # Authenticated -> Workspace Dashboard (no manual snapshot buttons)
+        # Authenticated -> Workspace Dashboard (no manual snapshot buttons, no dotted sidebar focus)
         assert win.root_stack.currentIndex() == 1
         assert "Nadia Tariq" in win.dashboard_view.greeting_lbl.text()
         assert not hasattr(win.dashboard_view, "btn_snap")
+        from PySide6.QtCore import Qt
         from PySide6.QtWidgets import QPushButton
+        for nav_btn in win._nav_buttons.values():
+            assert nav_btn.focusPolicy() == Qt.FocusPolicy.NoFocus
         shot_btns = [b.text() for b in win.screenshots_view.findChildren(QPushButton)]
         assert "Capture Now" not in shot_btns
         assert "Snap Now" not in shot_btns

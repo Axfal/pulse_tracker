@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
-    QGraphicsDropShadowEffect,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -121,43 +120,62 @@ class ConfirmModalDialog(QDialog):
 
         self.card = QFrame()
         self.card.setObjectName("AuthCard")
-        self.card.setFixedWidth(460)
-        shadow = QGraphicsDropShadowEffect(self.card)
-        shadow.setBlurRadius(28)
-        shadow.setOffset(0, 8)
-        shadow.setColor(QColor(17, 27, 33, 55))
-        self.card.setGraphicsEffect(shadow)
+        self.card.setFixedWidth(470)
 
-        lay = QVBoxLayout(self.card)
-        lay.setContentsMargins(26, 24, 26, 22)
-        lay.setSpacing(12)
+        outer = QVBoxLayout(self.card)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        badge_row = QHBoxLayout()
-        badge_row.addStretch(1)
+        # Clean full-bleed header banner (matches DailyWorkTicketDialog without drop-shadow artifacts)
+        hdr = QFrame()
+        hdr.setObjectName("ConfirmHeader")
+        if danger:
+            hdr.setStyleSheet(
+                "#ConfirmHeader { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+                "stop:0 #991B1B, stop:1 #DC2626); "
+                "border-top-left-radius: 17px; border-top-right-radius: 17px; }"
+            )
+        else:
+            hdr.setStyleSheet(
+                f"#ConfirmHeader {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+                f"stop:0 {PALETTE['teal_dark']}, stop:1 {PALETTE['teal_primary']}); "
+                f"border-top-left-radius: 17px; border-top-right-radius: 17px; }}"
+            )
+        hl = QHBoxLayout(hdr)
+        hl.setContentsMargins(22, 16, 22, 16)
+        hl.setSpacing(12)
+
         icon_badge = QLabel()
-        icon_badge.setFixedSize(52, 52)
+        icon_badge.setFixedSize(40, 40)
         icon_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        badge_bg = PALETTE["status_danger_bg"] if danger else PALETTE["mint_soft"]
-        badge_border = "#FCA5A5" if danger else "#BCEAD5"
-        badge_fg = PALETTE["status_danger"] if danger else PALETTE["teal_dark"]
         icon_badge.setStyleSheet(
-            f"background-color: {badge_bg}; border: 1px solid {badge_border}; border-radius: 26px;"
+            "background-color: rgba(255, 255, 255, 0.18); "
+            "border: 1px solid rgba(255, 255, 255, 0.32); "
+            "border-radius: 20px;"
         )
         icon_badge.setPixmap(
-            get_vector_icon("stop" if danger else "shield", badge_fg, 22).pixmap(22, 22)
+            get_vector_icon("stop" if danger else "shield", "#FFFFFF", 18).pixmap(18, 18)
         )
-        badge_row.addWidget(icon_badge)
-        badge_row.addStretch(1)
-        lay.addLayout(badge_row)
+        hl.addWidget(icon_badge)
 
+        h_col = QVBoxLayout()
+        h_col.setSpacing(2)
         h = QLabel(title)
-        h.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        h.setStyleSheet(f"color: {PALETTE['text_primary']}; font-size: 18px; font-weight: 800;")
-        lay.addWidget(h)
+        h.setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: 800; background: transparent;")
+        h_sub = QLabel("Shift Attendance Confirmation" if danger else "Pulse Tracker Confirmation")
+        h_sub.setStyleSheet("color: rgba(255, 255, 255, 0.85); font-size: 11.5px; font-weight: 600; background: transparent;")
+        h_col.addWidget(h)
+        h_col.addWidget(h_sub)
+        hl.addLayout(h_col, 1)
+        outer.addWidget(hdr)
+
+        lay = QVBoxLayout()
+        lay.setContentsMargins(24, 18, 24, 22)
+        lay.setSpacing(14)
 
         body = QLabel(message)
         body.setWordWrap(True)
-        body.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        body.setAlignment(Qt.AlignmentFlag.AlignLeft)
         body.setStyleSheet(f"color: {PALETTE['text_secondary']}; font-size: 13px; line-height: 1.45;")
         lay.addWidget(body)
 
@@ -184,16 +202,16 @@ class ConfirmModalDialog(QDialog):
                 sg.addLayout(cell, idx // 2, idx % 2)
             lay.addWidget(stats_frame)
 
-        lay.addSpacing(4)
-
         btn_row = QHBoxLayout()
         btn_row.setSpacing(10)
         btn_cancel = QPushButton(cancel_text)
+        btn_cancel.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn_cancel.setMinimumHeight(42)
         btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_cancel.clicked.connect(lambda: self._finish(False))
 
         btn_ok = QPushButton(confirm_text)
+        btn_ok.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn_ok.setObjectName("DangerBtn" if danger else "PrimaryBtn")
         btn_ok.setIcon(
             get_vector_icon(
@@ -209,6 +227,7 @@ class ConfirmModalDialog(QDialog):
         btn_row.addWidget(btn_cancel, 1)
         btn_row.addWidget(btn_ok, 1)
         lay.addLayout(btn_row)
+        outer.addLayout(lay)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)

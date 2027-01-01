@@ -213,6 +213,7 @@ class MainWindow(QMainWindow):
         for key, label, icon_name in nav_items:
             btn = QPushButton(f"  {label}")
             btn.setObjectName("NavBtn")
+            btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             btn.setIcon(get_vector_icon(icon_name, PALETTE["text_secondary"], 18))
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _=False, k=key: self.navigate_to(k))
@@ -244,11 +245,13 @@ class MainWindow(QMainWindow):
         foot_btns = QHBoxLayout()
         foot_btns.setSpacing(6)
         btn_lock = QPushButton("Lock")
+        btn_lock.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn_lock.setIcon(get_vector_icon("lock", PALETTE["teal_dark"], 14))
         btn_lock.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_lock.clicked.connect(self.lock_session)
 
         btn_out = QPushButton("Sign Out")
+        btn_out.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         btn_out.setIcon(get_vector_icon("logout", PALETTE["status_danger"], 14))
         btn_out.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_out.clicked.connect(self.sign_out)
@@ -419,8 +422,8 @@ class MainWindow(QMainWindow):
 
     def _on_activity_recorded(self, win_info, is_idle: bool) -> None:
         self._telemetry_tick_counter += 1
-        # Enqueue & sync telemetry snapshot every ~15 polls (~30s) while active
-        if self._telemetry_tick_counter % 15 == 0:
+        # Enqueue & sync telemetry snapshot every ~5 polls (~10s) for near-realtime Admin visibility
+        if self._telemetry_tick_counter % 5 == 0:
             self.sync_service.enqueue_telemetry_snapshot(win_info, is_idle, flush_now=True)
 
     def _on_screenshot_taken(self, record) -> None:
