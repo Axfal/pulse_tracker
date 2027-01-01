@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -211,7 +212,9 @@ class ScreenshotVault:
         use_enc = bool(encrypt and vault_key)
         stamp = captured_at.strftime("%Y%m%d_%H%M%S_%f")
         ext = "ptenc" if use_enc else "jpg"
-        out_path = self.user_dir(user_id) / f"shot_{stamp}.{ext}"
+        out_path = self.user_dir(user_id) / f"shot_{stamp}_{uuid.uuid4().hex[:8]}.{ext}"
+        while out_path.exists():
+            out_path = self.user_dir(user_id) / f"shot_{stamp}_{uuid.uuid4().hex[:8]}.{ext}"
 
         payload = encrypt_bytes(raw_bytes, vault_key) if (use_enc and vault_key) else raw_bytes
         out_path.write_bytes(payload)

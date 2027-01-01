@@ -76,6 +76,16 @@ def test_encrypted_screenshot_vault_roundtrip(vault: ScreenshotVault) -> None:
     # Audit screenshots are protected read-only (non-deletable)
     assert not bool(path.stat().st_mode & stat.S_IWRITE)
 
+    # Identical timestamp must still produce a distinct file (Windows clock granularity safety)
+    path2, *_ = vault.save_screenshot(
+        user_id=1,
+        image=img,
+        captured_at=now,
+        encrypt=True,
+        vault_key=key,
+    )
+    assert path2.exists() and path2 != path
+
 
 def test_continuous_random_screenshots_not_starved_by_policy_sync(db, vault) -> None:
     from datetime import timedelta

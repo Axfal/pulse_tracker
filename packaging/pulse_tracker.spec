@@ -90,7 +90,13 @@ if platform.system() == "Darwin":
         icon=icon_file,
         bundle_identifier="app.pulsetracker.desktop",
         info_plist={
+            "CFBundleShortVersionString": "1.0.0",
+            "CFBundleVersion": "1.0.0",
             "NSHighResolutionCapable": True,
             "LSUIElement": False,
+            "NSScreenCaptureUsageDescription": (
+                "Pulse Tracker captures periodic work screenshots while you are "
+                "Checked In and Active, according to your organization's policy."
+            ),
         },
     )

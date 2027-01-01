@@ -1,13 +1,22 @@
-name: Build Windows Installer (.exe)
+name: Build & Release Desktop Apps (Windows, macOS, Linux)
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional tag (e.g. v1.0.0) to publish a GitHub Release"
+        required: false
+        default: ""
   push:
     tags:
       - "v*"
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
+    name: Build Windows (.exe & Portable)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -17,6 +26,18 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      - name: Resolve version
+        id: ver
+        shell: pwsh
+        run: |
+          $raw = "${{ github.event.inputs.release_tag }}"
+          if (-not $raw -and "${{ github.ref_type }}" -eq "tag") {
+            $raw = "${{ github.ref_name }}"
+          }
+          $clean = ($raw -replace '^v', '').Trim()
+          if (-not $clean) { $clean = "1.0.0" }
+          echo "version=$clean" >> $env:GITHUB_OUTPUT
 
       - name: Install dependencies and PyInstaller
         run: |
@@ -43,12 +64,168 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
-          & $iscc packaging\installer_windows.iss
+          & $iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" packaging\installer_windows.iss
 
-      - name: Upload Windows .exe artifacts
+      - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: PulseTracker-Windows
           path: |
             dist/PulseTracker-Windows-Portable.zip
-            dist/PulseTracker-Setup-1.0.0.exe
+            dist/PulseTracker-Setup-*.exe
+
+  build-macos:
+    name: Build macOS (.dmg & .zip)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: pytest -v
+
+      - name: Build PulseTracker.app via PyInstaller
+        run: python packaging/build.py
+
+      - name: Ad-hoc sign and package macOS .zip and .dmg
+        run: |
+          codesign --force --deep --sign - dist/PulseTracker.app
+          ditto -c -k --keepParent dist/PulseTracker.app dist/PulseTracker-macOS.zip
+          mkdir -p dist/dmg-root
+          cp -R dist/PulseTracker.app dist/dmg-root/
+          ln -s /Applications dist/dmg-root/Applications
+          hdiutil create -volname "Pulse Tracker" -srcfolder dist/dmg-root -ov -format UDZO dist/PulseTracker-macOS.dmg
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseTracker-macOS
+          path: |
+            dist/PulseTracker-macOS.dmg
+            dist/PulseTracker-macOS.zip
+
+  build-linux:
+    name: Build Linux (.tar.gz)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Qt & capture system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxcb-cursor0 libxkbcommon-x11-0 libegl1 libgl1 \
+            libdbus-1-3 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+            libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Run test suite
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: pytest -v
+
+      - name: Build Linux bundle via PyInstaller
+        run: python packaging/build.py
+
+      - name: Package Linux tar.gz with desktop launcher
+        run: |
+          cat <<'EOF' > dist/PulseTracker/install.sh
+          #!/usr/bin/env bash
+          set -euo pipefail
+          APP_DIR="${HOME}/.local/share/PulseTracker"
+          BIN_LINK="${HOME}/.local/bin/pulse-tracker"
+          DESKTOP_FILE="${HOME}/.local/share/applications/pulse-tracker.desktop"
+          mkdir -p "$APP_DIR" "$(dirname "$BIN_LINK")" "$(dirname "$DESKTOP_FILE")"
+          cp -a "$(cd "$(dirname "$0")" && pwd)/." "$APP_DIR/"
+          chmod +x "$APP_DIR/PulseTracker"
+          ln -sf "$APP_DIR/PulseTracker" "$BIN_LINK"
+          cat > "$DESKTOP_FILE" <<DESKTOP
+          [Desktop Entry]
+          Type=Application
+          Name=Pulse Tracker
+          Comment=Secure Desktop Activity & Attendance Tracker
+          Exec=$APP_DIR/PulseTracker
+          Icon=$APP_DIR/_internal/pulse_tracker/assets/icons/logo.png
+          Terminal=false
+          Categories=Utility;Office;
+          DESKTOP
+          echo "Installed Pulse Tracker to $APP_DIR"
+          EOF
+          chmod +x dist/PulseTracker/install.sh dist/PulseTracker/PulseTracker
+          tar -C dist -czf dist/PulseTracker-Linux-x86_64.tar.gz PulseTracker
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PulseTracker-Linux
+          path: |
+            dist/PulseTracker-Linux-x86_64.tar.gz
+
+  publish-release:
+    name: Publish GitHub Release (Win / Mac / Linux)
+    needs: [build-windows, build-macos, build-linux]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag
+        id: tag
+        run: |
+          TAG="${{ github.event.inputs.release_tag }}"
+          if [ -z "$TAG" ] && [ "${{ github.ref_type }}" = "tag" ]; then
+            TAG="${{ github.ref_name }}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create or Update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: Pulse Tracker ${{ steps.tag.outputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## Pulse Tracker Desktop Application (${{ steps.tag.outputs.tag }})
+
+            Download the desktop client for your operating system:
+
+            - **Windows**: `PulseTracker-Setup-*.exe` (Installer) or `PulseTracker-Windows-Portable.zip` (Portable)
+            - **macOS**: `PulseTracker-macOS.dmg` (Disk Image) or `PulseTracker-macOS.zip` (App Bundle)
+            - **Linux (x86_64)**: `PulseTracker-Linux-x86_64.tar.gz` (extract and run `./PulseTracker` or `./install.sh`)
+            - **Checksums**: `SHA256SUMS.txt`
+          files: |
+            release-assets/*

@@ -569,13 +569,13 @@ export default function AdminPortalPage() {
         })}
       </nav>
 
-      {/* Shareable Desktop .exe Download Card */}
+      {/* Shareable Desktop App Download Card */}
       <div className="p-3.5 rounded-xl bg-[#E7F8F2] border border-[#BCEAD5] mb-3">
         <div className="text-xs font-bold text-[#008069] flex items-center gap-1.5">
-          <Download size={14} /> Desktop App (.exe)
+          <Download size={14} /> Desktop App (Win / Mac / Linux)
         </div>
         <p className="text-[11px] text-[#54656F] mt-1">
-          Send the Windows installer to team members.
+          Share the GitHub Releases page or installer link with team members.
         </p>
         <div className="mt-2.5 flex gap-1.5">
           <a
@@ -584,7 +584,7 @@ export default function AdminPortalPage() {
             rel="noreferrer"
             className="flex-1 text-center py-1.5 px-2 rounded-lg bg-[#00A884] hover:bg-[#008F72] text-white text-xs font-bold"
           >
-            Download .exe
+            Download App
           </a>
           <button
             onClick={copyDownloadLink}
@@ -1433,11 +1433,11 @@ export default function AdminPortalPage() {
             </div>
 
             <div className="text-xs">
-              <label className="block font-bold mb-1">Desktop App (.exe) Download Link</label>
+              <label className="block font-bold mb-1">Desktop App Download / Releases Link</label>
               <input
                 value={policy.desktop_download_url}
                 onChange={(e) => setPolicy({ ...policy, desktop_download_url: e.target.value })}
-                placeholder="https://github.com/.../PulseTracker-Setup-1.0.0.exe"
+                placeholder="https://github.com/<org>/<repo>/releases/latest"
                 className="w-full px-3 py-2 rounded-lg border border-[#CBD5E1]"
               />
             </div>

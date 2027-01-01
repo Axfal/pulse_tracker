@@ -1,7 +1,9 @@
 ; Inno Setup Installer Script for Pulse Tracker (Windows .exe)
 
 #define MyAppName "Pulse Tracker"
-#define MyAppVersion "1.0.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.0.0"
+#endif
 #define MyAppPublisher "Pulse Tracker"
 #define MyAppExeName "PulseTracker.exe"
 #define DistDir "..\dist\PulseTracker"
@@ -16,7 +18,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\dist
-OutputBaseFilename=PulseTracker-Setup-1.0.0
+OutputBaseFilename=PulseTracker-Setup-{#MyAppVersion}
 SetupIconFile=..\src\pulse_tracker\assets\icons\logo.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2
