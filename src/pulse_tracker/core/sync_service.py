@@ -123,10 +123,43 @@ class SyncService(QObject):
                 }
             )
 
+        from datetime import timedelta
+
+        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        day_end = day_start + timedelta(days=1)
+        break_rows = self.db.list_break_intervals_in_range(uid, day_start, day_end)
+        breaks_payload = [
+            {
+                "client_break_id": b["id"],
+                "client_session_id": b["session_id"],
+                "started_at": b["started_at"].isoformat() if b["started_at"] else now.isoformat(),
+                "ended_at": b["ended_at"].isoformat() if b["ended_at"] else None,
+                "duration_seconds": round(float(b["duration_seconds"]), 2),
+                "reason": b["reason"],
+            }
+            for b in break_rows
+        ]
+
+        hourly_payload = [
+            {
+                "hour_start": b.start_at.isoformat(),
+                "active_seconds": round(b.active_seconds, 2),
+                "idle_seconds": round(b.idle_seconds, 2),
+                "break_seconds": round(b.break_seconds, 2),
+            }
+            for b in snap.buckets
+            if (b.active_seconds > 0 or b.idle_seconds > 0 or b.break_seconds > 0)
+        ]
+
         self.db.enqueue_sync_item(
             uid,
             "telemetry",
-            {"sessions": sessions_payload, "app_usages": app_usages},
+            {
+                "sessions": sessions_payload,
+                "app_usages": app_usages,
+                "breaks": breaks_payload,
+                "hourly_buckets": hourly_payload,
+            },
         )
         pending = self.db.count_pending_sync_items(uid)
         self.sync_status_changed.emit(

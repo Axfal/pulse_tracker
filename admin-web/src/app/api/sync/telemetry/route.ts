@@ -28,6 +28,22 @@ interface AppUsagePayload {
   total_seconds: number;
 }
 
+interface BreakPayload {
+  client_break_id: number;
+  client_session_id: number;
+  started_at: string;
+  ended_at?: string | null;
+  duration_seconds: number;
+  reason?: string;
+}
+
+interface HourlyBucketPayload {
+  hour_start: string;
+  active_seconds: number;
+  idle_seconds: number;
+  break_seconds: number;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const authUser = await getDesktopUserFromRequest(req);
@@ -45,6 +61,12 @@ export async function POST(req: NextRequest) {
 
     const appUsages: AppUsagePayload[] = Array.isArray(body?.app_usages)
       ? body.app_usages
+      : [];
+
+    const breaks: BreakPayload[] = Array.isArray(body?.breaks) ? body.breaks : [];
+
+    const hourlyBuckets: HourlyBucketPayload[] = Array.isArray(body?.hourly_buckets)
+      ? body.hourly_buckets
       : [];
 
     for (const s of sessions) {
@@ -109,6 +131,51 @@ export async function POST(req: NextRequest) {
           active_seconds = GREATEST(app_usage_daily.active_seconds, EXCLUDED.active_seconds),
           idle_seconds = GREATEST(app_usage_daily.idle_seconds, EXCLUDED.idle_seconds),
           total_seconds = GREATEST(app_usage_daily.total_seconds, EXCLUDED.total_seconds),
+          updated_at = NOW()
+      `;
+    }
+
+    for (const b of breaks) {
+      await sql`
+        INSERT INTO break_intervals (
+          user_id, client_break_id, client_session_id, started_at, ended_at,
+          duration_seconds, reason, updated_at
+        ) VALUES (
+          ${authUser.id},
+          ${Number(b.client_break_id)},
+          ${Number(b.client_session_id)},
+          ${b.started_at},
+          ${b.ended_at ?? null},
+          ${Number(b.duration_seconds || 0)},
+          ${String(b.reason || "Break")},
+          NOW()
+        )
+        ON CONFLICT (user_id, client_break_id)
+        DO UPDATE SET
+          ended_at = COALESCE(EXCLUDED.ended_at, break_intervals.ended_at),
+          duration_seconds = GREATEST(break_intervals.duration_seconds, EXCLUDED.duration_seconds),
+          reason = EXCLUDED.reason,
+          updated_at = NOW()
+      `;
+    }
+
+    for (const h of hourlyBuckets) {
+      await sql`
+        INSERT INTO activity_hourly (
+          user_id, hour_start, active_seconds, idle_seconds, break_seconds, updated_at
+        ) VALUES (
+          ${authUser.id},
+          ${h.hour_start},
+          ${Number(h.active_seconds || 0)},
+          ${Number(h.idle_seconds || 0)},
+          ${Number(h.break_seconds || 0)},
+          NOW()
+        )
+        ON CONFLICT (user_id, hour_start)
+        DO UPDATE SET
+          active_seconds = GREATEST(activity_hourly.active_seconds, EXCLUDED.active_seconds),
+          idle_seconds = GREATEST(activity_hourly.idle_seconds, EXCLUDED.idle_seconds),
+          break_seconds = GREATEST(activity_hourly.break_seconds, EXCLUDED.break_seconds),
           updated_at = NOW()
       `;
     }

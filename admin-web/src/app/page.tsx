@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Activity,
   Calendar,
   Camera,
   Check,
+  ChevronRight,
   Clock,
   Copy,
   Download,
@@ -27,8 +30,16 @@ import {
   Wifi,
   X,
 } from "lucide-react";
+import {
+  computeSessionSpanSeconds,
+  fmtDateOnly,
+  fmtDateTime,
+  fmtDuration,
+  fmtTimeOnly,
+  getLocalTimeframeBounds,
+  type Timeframe,
+} from "@/lib/timeframes";
 
-type Timeframe = "daily" | "weekly" | "monthly" | "yearly";
 type NavTab = "overview" | "users" | "screenshots" | "policy";
 
 interface AdminUserRow {
@@ -137,104 +148,6 @@ interface PolicyData {
   desktop_download_url: string;
 }
 
-function fmtDuration(sec: number): string {
-  const s = Math.max(0, Math.round(sec));
-  const h = Math.floor(s / 3600);
-  const m = Math.floor((s % 3600) / 60);
-  const rem = s % 60;
-  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
-  if (m > 0) return `${m}m ${String(rem).padStart(2, "0")}s`;
-  return `${rem}s`;
-}
-
-function toLocalDateStr(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${y}-${m}-${day}`;
-}
-
-function getLocalTimeframeBounds(timeframe: Timeframe): {
-  startAt: string;
-  endAt: string;
-  startDate: string;
-  endDate: string;
-  label: string;
-} {
-  const now = new Date();
-  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-  const dayEnd = new Date(dayStart.getTime() + 86_400_000);
-
-  let start = dayStart;
-  let end = dayEnd;
-  let label = dayStart.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
-
-  if (timeframe === "weekly") {
-    start = new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() - 6, 0, 0, 0, 0);
-    label = `${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${dayStart.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
-  } else if (timeframe === "monthly") {
-    start = new Date(dayStart.getFullYear(), dayStart.getMonth(), dayStart.getDate() - 29, 0, 0, 0, 0);
-    label = `${start.toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${dayStart.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
-  } else if (timeframe === "yearly") {
-    start = new Date(now.getFullYear(), 0, 1, 0, 0, 0, 0);
-    end = new Date(now.getFullYear() + 1, 0, 1, 0, 0, 0, 0);
-    label = `Year ${now.getFullYear()}`;
-  }
-
-  const inclusiveEndDay = new Date(end.getTime() - 86_400_000);
-  return {
-    startAt: start.toISOString(),
-    endAt: end.toISOString(),
-    startDate: toLocalDateStr(start),
-    endDate: toLocalDateStr(inclusiveEndDay),
-    label,
-  };
-}
-
-function fmtDateTime(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
-
-function fmtTimeOnly(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleTimeString(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
-}
-
-function fmtDateOnly(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString(undefined, {
-    weekday: "short",
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
-function computeSessionSpanSeconds(checkinAt: string, checkoutAt: string | null): number {
-  const start = new Date(checkinAt).getTime();
-  const end = checkoutAt ? new Date(checkoutAt).getTime() : Date.now();
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
-  return Math.max(0, (end - start) / 1000);
-}
-
 function PulseLogo({ size = 40 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 128 128" xmlns="http://www.w3.org/2000/svg">
@@ -262,6 +175,7 @@ function PulseLogo({ size = 40 }: { size?: number }) {
 }
 
 export default function AdminPortalPage() {
+  const router = useRouter();
   const [authChecked, setAuthChecked] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [loginUser, setLoginUser] = useState("admin");
@@ -882,9 +796,14 @@ export default function AdminPortalPage() {
 
             {/* Live Team Status Table */}
             <div className="bg-white border border-[#E2E8EE] rounded-2xl p-5">
-              <h2 className="text-sm font-bold text-[#111B21] mb-3 flex items-center gap-2">
-                <Activity size={16} className="text-[#00A884]" /> Live Employee Status
-              </h2>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
+                <h2 className="text-sm font-bold text-[#111B21] flex items-center gap-2">
+                  <Activity size={16} className="text-[#00A884]" /> Live Employee Status
+                </h2>
+                <span className="text-[11px] text-[#667781]">
+                  Tap any employee row to view their full timeline, breaks, apps &amp; screenshots
+                </span>
+              </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -895,13 +814,18 @@ export default function AdminPortalPage() {
                       <th className="p-2.5">Current App / Web App</th>
                       <th className="p-2.5">Active Today</th>
                       <th className="p-2.5">Idle Today</th>
-                      <th className="p-2.5 rounded-tr-lg">Break Today</th>
+                      <th className="p-2.5">Break Today</th>
+                      <th className="p-2.5 rounded-tr-lg text-right">Details</th>
                     </tr>
                   </thead>
                   <tbody>
                     {users.map((u) => (
-                      <tr key={u.id} className="border-b border-[#EDF1F5] hover:bg-[#F7F8FA]">
-                        <td className="p-2.5 font-bold">
+                      <tr
+                        key={u.id}
+                        onClick={() => router.push(`/users/${u.id}`)}
+                        className="border-b border-[#EDF1F5] hover:bg-[#E7F8F2]/60 cursor-pointer transition"
+                      >
+                        <td className="p-2.5 font-bold text-[#111B21]">
                           {u.full_name} <span className="text-[#667781] font-normal">@{u.username}</span>
                         </td>
                         <td className="p-2.5">
@@ -924,11 +848,20 @@ export default function AdminPortalPage() {
                         <td className="p-2.5 font-mono-tabular font-semibold">{fmtDuration(u.today_active_seconds)}</td>
                         <td className="p-2.5 font-mono-tabular">{fmtDuration(u.today_idle_seconds)}</td>
                         <td className="p-2.5 font-mono-tabular">{fmtDuration(u.today_break_seconds)}</td>
+                        <td className="p-2.5 text-right whitespace-nowrap">
+                          <Link
+                            href={`/users/${u.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#E7F8F2] text-[#008069] font-bold hover:bg-[#D9FDD3]"
+                          >
+                            View <ChevronRight size={13} />
+                          </Link>
+                        </td>
                       </tr>
                     ))}
                     {users.length === 0 && (
                       <tr>
-                        <td colSpan={7} className="p-6 text-center text-[#667781]">
+                        <td colSpan={8} className="p-6 text-center text-[#667781]">
                           No users created yet. Open &ldquo;Users &amp; Passwords&rdquo; to create your first user.
                         </td>
                       </tr>

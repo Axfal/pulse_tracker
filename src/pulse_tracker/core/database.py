@@ -641,6 +641,30 @@ class DatabaseManager:
             ).fetchall()
             return [self._row_to_session(r) for r in rows]
 
+    def list_break_intervals_in_range(
+        self, user_id: int, start: datetime, end: datetime
+    ) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM break_intervals
+                WHERE user_id = ? AND started_at >= ? AND started_at < ?
+                ORDER BY started_at DESC
+                """,
+                (user_id, _dt_to_iso(start), _dt_to_iso(end)),
+            ).fetchall()
+            return [
+                {
+                    "id": int(r["id"]),
+                    "session_id": int(r["session_id"]),
+                    "started_at": _iso_to_dt(r["started_at"]),
+                    "ended_at": _iso_to_dt(r["ended_at"]),
+                    "duration_seconds": float(r["duration_seconds"]),
+                    "reason": str(r["reason"]),
+                }
+                for r in rows
+            ]
+
     def get_first_checkin_today(
         self, user_id: int, ref_dt: datetime | None = None
     ) -> datetime | None:

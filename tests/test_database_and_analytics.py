@@ -249,3 +249,47 @@ def test_exports_csv_xlsx_json(
     assert xlsx_path.exists() and xlsx_path.stat().st_size > 1000
     assert json_path.exists() and "Mozilla Firefox" in json_path.read_text(encoding="utf-8")
     assert format_duration(3665) == "1h 01m 05s"
+
+
+def test_sync_telemetry_includes_breaks_and_hourly_buckets(
+    db: DatabaseManager, auth_service: AuthService, vault
+) -> None:
+    import json
+    from unittest.mock import patch
+    from pulse_tracker.core.sync_service import SyncService
+
+    auth = auth_service.signup("Sync User", "syncuser", "Pass1234!", "Pass1234!")
+    auth.api_token = "tok_test"
+    auth.api_base_url = "http://127.0.0.1:3000"
+
+    sess = db.create_work_session(auth.user.id)
+    now = datetime.now().astimezone()
+    db.record_activity_heartbeat(
+        user_id=auth.user.id,
+        session_id=sess.id,
+        timestamp=now,
+        duration_seconds=120.0,
+        app_name="Visual Studio Code",
+        window_title="app.py",
+        category="Development",
+        is_browser=False,
+        browser_name="",
+        page_title="",
+        is_idle=False,
+    )
+    db.start_break(auth.user.id, sess.id, reason="Tea")
+    db.resume_from_break(auth.user.id, sess.id)
+
+    svc = SyncService(db, vault)
+    with patch.object(svc, "trigger_sync"):
+        svc.attach_user(auth)
+        svc.enqueue_telemetry_snapshot(flush_now=False)
+
+    items = db.list_pending_sync_items(auth.user.id)
+    assert len(items) == 1
+    payload = json.loads(str(items[0]["payload_json"]))
+    assert len(payload["sessions"]) == 1
+    assert len(payload["breaks"]) == 1
+    assert payload["breaks"][0]["reason"] == "Tea"
+    assert len(payload["hourly_buckets"]) >= 1
+    assert payload["hourly_buckets"][0]["active_seconds"] >= 120.0

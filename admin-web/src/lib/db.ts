@@ -95,6 +95,34 @@ async function runMigrations(): Promise<void> {
   `;
 
   await sql`
+    CREATE TABLE IF NOT EXISTS break_intervals (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      client_break_id INTEGER NOT NULL,
+      client_session_id INTEGER NOT NULL,
+      started_at TIMESTAMPTZ NOT NULL,
+      ended_at TIMESTAMPTZ,
+      duration_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+      reason TEXT NOT NULL DEFAULT 'Break',
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, client_break_id)
+    )
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS activity_hourly (
+      id SERIAL PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      hour_start TIMESTAMPTZ NOT NULL,
+      active_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+      idle_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+      break_seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (user_id, hour_start)
+    )
+  `;
+
+  await sql`
     CREATE TABLE IF NOT EXISTS app_usage_daily (
       id SERIAL PRIMARY KEY,
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
