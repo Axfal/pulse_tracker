@@ -67,7 +67,7 @@ jobs:
           & $iscc "/DMyAppVersion=${{ steps.ver.outputs.version }}" packaging\installer_windows.iss
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PulseTracker-Windows
           path: |
@@ -109,7 +109,7 @@ jobs:
           hdiutil create -volname "Pulse Tracker" -srcfolder dist/dmg-root -ov -format UDZO dist/PulseTracker-macOS.dmg
 
       - name: Upload macOS artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PulseTracker-macOS
           path: |
@@ -177,7 +177,7 @@ jobs:
           tar -C dist -czf dist/PulseTracker-Linux-x86_64.tar.gz PulseTracker
 
       - name: Upload Linux artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: PulseTracker-Linux
           path: |
